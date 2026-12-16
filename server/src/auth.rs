@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+const STAFF_BADGE: Uuid = Uuid::from_u128(0x00000000_0000_7000_8000_000000000002);
+
 pub struct AuthUser(pub Uuid);
 
 pub struct AuthSession {
@@ -230,13 +232,15 @@ pub async fn register(State(st): State<AppState>, device: Device, Json(b): Json<
     .bind(hash)
     .fetch_one(&st.db)
     .await?;
+    // Without SMTP no verification mail can be sent, so the address is trusted right away.
     if st.mailer.is_none() {
         sqlx::query("UPDATE users SET email_verified = true WHERE id = $1").bind(id).execute(&st.db).await?;
     } else {
         crate::routes::account::send_verification(&st, id, b.lang.as_deref().unwrap_or("en")).await?;
     }
+    // The first account on a fresh instance is the one who set it up and gets the Staff badge.
     if first {
-        sqlx::query("INSERT INTO user_badges (user_id, badge_id) SELECT $1, id FROM badges WHERE id = '00000000-0000-7000-8000-000000000002'").bind(id).execute(&st.db).await?;
+        sqlx::query("INSERT INTO user_badges (user_id, badge_id) SELECT $1, id FROM badges WHERE id = $2").bind(id).bind(STAFF_BADGE).execute(&st.db).await?;
     }
     let token = create_session(&st.db, id, &device).await?;
     Ok(Json(json!({ "token": token })))
