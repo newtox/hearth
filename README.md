@@ -13,18 +13,6 @@ Self-hosted chat for communities: servers, channels, roles, direct messages, gro
 | Using Hearth | [guide](docs/en/guide.md) | [Anleitung](docs/de/anleitung.md) |
 | Working on the code | [development](docs/en/development.md) | [Entwicklung](docs/de/entwicklung.md) |
 
-## Quick start on a server
-
-The server image is published as `ghcr.io/newtox/hearth`, the apps under [Releases](https://github.com/newtox/hearth/releases).
-
-```sh
-sudo git clone https://github.com/newtox/hearth.git /opt/hearth
-cd /opt/hearth/deploy
-sudo ./deploy.sh chat.example.com livekit.example.com
-```
-
-Or add [`deploy/docker-compose.yml`](deploy/docker-compose.yml) as a stack in Portainer, see [installation](docs/en/installation.md).
-
 ## Features
 
 - Servers with categories, text and voice channels, polls, invites with expiry and usage limit
@@ -41,13 +29,41 @@ Or add [`deploy/docker-compose.yml`](deploy/docker-compose.yml) as a stack in Po
 - Moderation: timeouts, kicks, bans, audit log, rate limits
 - Six themes: Light, Ash, Dark, Onyx, Midnight and Parchment
 
+## Quick start on a server
+
+The server image is published as `ghcr.io/newtox/hearth`, the apps under [Releases](https://github.com/newtox/hearth/releases).
+
+```sh
+sudo git clone https://github.com/newtox/hearth.git /opt/hearth
+cd /opt/hearth/deploy
+sudo ./deploy.sh chat.example.com livekit.example.com
+```
+
+Or add [`deploy/docker-compose.yml`](deploy/docker-compose.yml) as a stack in Portainer, see [installation](docs/en/installation.md).
+
 ## Known limits
 
 - Every member of a server is loaded at once. That is fine for friend groups, not for servers with many thousands of members.
 
+## Contributing
+
+Bug reports and ideas are welcome as issues. If you want to change something yourself:
+
+1. Fork the repository
+2. Create a branch: `git checkout -b feature/your-feature`
+3. Commit your changes: `git commit -m 'Add your feature'`
+4. Push the branch: `git push origin feature/your-feature`
+5. Open a pull request
+
+How to run it locally is described under [Quick start on a server](#quick-start-on-a-server). For bigger changes, please open an issue first so we can talk about it.
+
 ## License
 
-[CC BY-NC-SA 4.0](LICENSE)
+This project is licensed under the **Creative Commons Attribution-NonCommercial-ShareAlike (CC BY-NC-SA)** License.
+
+- **License**: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+
+By contributing, you agree that your contributions will be licensed under the same license.
 
 ## Contact
 
