@@ -48,3 +48,9 @@ Or add [`deploy/docker-compose.yml`](deploy/docker-compose.yml) as a stack in Po
 ## License
 
 [CC BY-NC-SA 4.0](LICENSE)
+
+## Contact
+
+Have questions or found a bug?
+- Open an issue on GitHub
+- Or reach out to me at [justin.lys26@gmail.com](mailto:justin.lys26@gmail.com)
