@@ -15,6 +15,7 @@ use std::io::Cursor;
 const SIZES: [u32; 4] = [32, 64, 128, 256];
 const MAX_FRAMES: usize = 400;
 
+/// The size the image gets when its shorter side is scaled down to `size`. Never scales up.
 fn scaled(w: u32, h: u32, size: u32) -> (u32, u32) {
     let s = size as f64 / w.min(h).max(1) as f64;
     if s >= 1.0 {
@@ -23,6 +24,7 @@ fn scaled(w: u32, h: u32, size: u32) -> (u32, u32) {
     (((w as f64) * s).round().max(1.0) as u32, ((h as f64) * s).round().max(1.0) as u32)
 }
 
+/// Scales the image down, see `scaled`.
 fn resize(img: &RgbaImage, size: u32) -> RgbaImage {
     let (w, h) = scaled(img.width(), img.height(), size);
     if (w, h) == img.dimensions() {
@@ -31,6 +33,7 @@ fn resize(img: &RgbaImage, size: u32) -> RgbaImage {
     image::imageops::resize(img, w, h, FilterType::Lanczos3)
 }
 
+/// Builds a scaled animated GIF from the frames. `None` for a single frame or more than 400 frames.
 fn animate(frames: Vec<Frame>, size: u32) -> Option<Vec<u8>> {
     if frames.len() < 2 || frames.len() > MAX_FRAMES {
         return None;
@@ -48,6 +51,8 @@ fn animate(frames: Vec<Frame>, size: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Renders a thumbnail: animated GIFs and WebPs as a scaled GIF, everything else as PNG.
+/// Returns the bytes and their MIME type, `None` if the image can't be read.
 fn render(data: &[u8], ext: &str, size: u32) -> Option<(Vec<u8>, &'static str)> {
     let frames = match ext {
         "gif" => GifDecoder::new(Cursor::new(data)).ok().and_then(|d| d.into_frames().take(MAX_FRAMES + 1).collect::<Result<Vec<_>, _>>().ok()),
@@ -74,6 +79,7 @@ pub struct Crop {
 }
 
 impl Crop {
+    /// Reads the crop rectangle (`x,y,w,h`) and the output size (`WxH`, 16 to 1200 pixels each).
     pub fn parse(rect: &str, out: &str) -> Option<Crop> {
         let n: Vec<u32> = rect.split(',').map(|v| v.trim().parse().ok()).collect::<Option<_>>()?;
         let o: Vec<u32> = out.split('x').map(|v| v.trim().parse().ok()).collect::<Option<_>>()?;
@@ -84,6 +90,8 @@ impl Crop {
         ok.then_some(Crop { x: *x, y: *y, w: *w, h: *h, out_w: *out_w, out_h: *out_h })
     }
 
+    /// Cuts the rectangle out of a frame and scales it down to fit the output size.
+    /// `None` if the rectangle lies outside the image.
     fn apply(&self, img: &RgbaImage) -> Option<RgbaImage> {
         let (iw, ih) = img.dimensions();
         if self.x >= iw || self.y >= ih {
@@ -98,6 +106,8 @@ impl Crop {
     }
 }
 
+/// Crops every frame of an animated GIF, keeping the timing. `None` if it can't be read
+/// or has more than 400 frames.
 pub fn crop_gif(data: &[u8], crop: &Crop) -> Option<Vec<u8>> {
     let frames = GifDecoder::new(Cursor::new(data)).ok()?.into_frames().take(MAX_FRAMES + 1).collect::<Result<Vec<_>, _>>().ok()?;
     if frames.is_empty() || frames.len() > MAX_FRAMES {
@@ -113,6 +123,7 @@ pub fn crop_gif(data: &[u8], crop: &Crop) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A response with the image, cached forever, because thumbnails never change.
 fn reply(bytes: Vec<u8>, mime: &'static str) -> Response {
     Response::builder()
         .header(header::CONTENT_TYPE, mime)
@@ -122,6 +133,8 @@ fn reply(bytes: Vec<u8>, mime: &'static str) -> Response {
         .unwrap()
 }
 
+/// Serves a thumbnail of an upload in one of the sizes 32, 64, 128 or 256.
+/// It's rendered on first request and then kept on disk.
 pub async fn thumb(State(st): State<AppState>, Path((size, name)): Path<(u32, String)>) -> Result<Response, AppError> {
     let valid = SIZES.contains(&size) && !name.starts_with('.') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') && name.matches('.').count() == 1;
     let ext = name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();

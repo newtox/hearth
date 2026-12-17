@@ -162,6 +162,7 @@ pub struct Emoji {
 }
 
 impl MessageRow {
+    /// The message as the API and gateway send it, with the author nested.
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,

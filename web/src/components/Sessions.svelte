@@ -16,6 +16,7 @@
 
   onMount(load);
 
+  /** The operating system from the user agent, or empty if unknown. */
   function system(ua: string) {
     if (/Android/i.test(ua)) return 'Android';
     if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS';
@@ -26,6 +27,7 @@
     return '';
   }
 
+  /** The browser from the user agent, or empty if unknown. */
   function browser(ua: string) {
     if (/Edg\//.test(ua)) return 'Edge';
     if (/OPR\//.test(ua)) return 'Opera';
@@ -35,6 +37,7 @@
     return '';
   }
 
+  /** The name shown for a session, e.g. Firefox · Linux, and whether it's a phone. */
   function describe(s: Session) {
     const name = s.client === 'desktop' ? t('sessions_desktop_app') : s.client === 'android' ? t('sessions_android_app') : browser(s.user_agent) || t('sessions_unknown_device');
     const os = system(s.user_agent);
@@ -42,6 +45,7 @@
     return { name: os && s.client !== 'android' ? `${name} · ${os}` : name, mobile };
   }
 
+  /** How long ago the time was, e.g. 5 minutes ago or yesterday. */
   function ago(iso: string) {
     const minutes = Math.round((Date.parse(iso) - Date.now()) / 60000);
     const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });

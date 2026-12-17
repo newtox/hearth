@@ -38,6 +38,7 @@
   const shownBanner = $derived(bannerDraft === 'remove' ? null : (bannerDraft?.url ?? me.banner));
   const profileDirty = $derived(displayName !== me.display_name || bio !== (me.bio ?? '') || accent !== (me.accent_color ?? '#6b5bd6') || avatarDraft !== null || bannerDraft !== null);
 
+  /** Replaces the avatar or banner draft and frees the old preview URL. */
   function setDraft(kind: 'avatar' | 'banner', next: Draft) {
     const old = kind === 'avatar' ? avatarDraft : bannerDraft;
     if (old && old !== 'remove') URL.revokeObjectURL(old.url);
@@ -53,6 +54,7 @@
     setDraft('banner', null);
   }
 
+  /** Uploads or removes the avatar or banner draft. Resolves with whether it worked or there was nothing to do. */
   async function sendImage(kind: 'avatar' | 'banner', draft: Draft) {
     if (!draft) return true;
     const u = await attempt(draft === 'remove' ? api<User>('DELETE', `/users/@me/${kind}`) : upload<User>(`/users/@me/${kind}`, draft.file));
@@ -62,6 +64,7 @@
     return true;
   }
 
+  /** Saves the images first, then the name, bio and color. Stops if an image fails. */
   async function saveProfile() {
     if (savingProfile) return;
     savingProfile = true;
@@ -100,6 +103,7 @@
   let badgeBase = $state(JSON.stringify(emptyBadge()));
   const badgeDirty = $derived(JSON.stringify(badge) !== badgeBase);
 
+  /** Opens the badge for editing, after asking about unsaved changes to the current one. */
   async function editBadge(b: Badge) {
     if (b.id !== badgeEditing && !(await leave())) return;
     badgeEditing = b.id;
@@ -156,6 +160,7 @@
     if (file) setDraft(kind, { file, url: URL.createObjectURL(file) });
   }
 
+  /** Removes the avatar or banner: marks a saved one for removal or drops an unsaved draft. */
   function clearImage(kind: 'avatar' | 'banner') {
     const current = kind === 'avatar' ? me.avatar : me.banner;
     setDraft(kind, current ? 'remove' : null);
@@ -180,6 +185,7 @@
     return () => navigator.mediaDevices.removeEventListener('devicechange', loadDevices);
   });
 
+  /** Asks for microphone access, so the devices are listed with their names. */
   async function revealDevices() {
     if (await allowDevices()) await loadDevices();
     else toast(t('voice_no_access_microphone'));
@@ -201,11 +207,13 @@
   let editing = $state<null | 'username' | 'email' | 'password'>(null);
   let form = $state({ value: '', password: '', next: '', repeat: '' });
 
+  /** Opens the form for changing the username, email or password. */
   function edit(what: 'username' | 'email' | 'password') {
     form = { value: what === 'username' ? me.username : what === 'email' ? (me.email ?? '') : '', password: '', next: '', repeat: '' };
     editing = what;
   }
 
+  /** Saves the username, email or password. Needs the current password. */
   async function saveAccount(e: SubmitEvent) {
     e.preventDefault();
     const body: Record<string, string> = { password: form.password, lang };
@@ -221,6 +229,7 @@
     }
   }
 
+  /** The email with the part before the @ hidden. */
   function masked(email: string) {
     const [name, domain] = email.split('@');
     return `${'*'.repeat(Math.max(3, name.length))}@${domain ?? ''}`;

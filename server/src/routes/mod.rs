@@ -22,10 +22,13 @@ use serde_json::json;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+/// All members of the guild, who receive its events.
 pub async fn guild_audience(st: &AppState, guild_id: Uuid) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar("SELECT user_id FROM members WHERE guild_id = $1").bind(guild_id).fetch_all(&st.db).await?)
 }
 
+/// Everyone who sees the user somewhere: guild members, DM partners, friends and the user
+/// themselves. They get the user's presence and profile updates.
 pub async fn related_users(st: &AppState, user_id: Uuid) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar(
         "SELECT m2.user_id FROM members m1 JOIN members m2 USING (guild_id) WHERE m1.user_id = $1 \
@@ -38,12 +41,14 @@ pub async fn related_users(st: &AppState, user_id: Uuid) -> Result<Vec<Uuid>> {
     .await?)
 }
 
+/// Tells the guild's members to reload parts of it, e.g. `emojis` or `roles`.
 pub async fn refresh_parts(st: &AppState, guild_id: Uuid, parts: &[&str]) -> Result<()> {
     let users = guild_audience(st, guild_id).await?;
     st.hub.send(&users, "GUILD_REFRESH", json!({ "guild_id": guild_id, "parts": parts }));
     Ok(())
 }
 
+/// Trims a name and checks it's 1 to `max` characters. `what` names the field in the error message.
 pub fn clean_name(s: &str, max: usize, what: &str) -> Result<String> {
     let s = s.trim();
     if s.is_empty() || s.chars().count() > max {
@@ -52,6 +57,7 @@ pub fn clean_name(s: &str, max: usize, what: &str) -> Result<String> {
     Ok(s.to_string())
 }
 
+/// Checks an optional `#rrggbb` color and lowercases it. Empty means no color.
 pub fn clean_color(s: &Option<String>) -> Result<Option<String>> {
     match s.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
@@ -60,6 +66,7 @@ pub fn clean_color(s: &Option<String>) -> Result<Option<String>> {
     }
 }
 
+/// Writes an entry to the guild's audit log. Errors are ignored, the action itself already happened.
 pub async fn audit(st: &AppState, guild_id: Uuid, actor: Uuid, action: &str, target: &str, detail: &str) {
     let _ = sqlx::query("INSERT INTO audit_log (id, guild_id, actor_id, action, target, detail) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(Uuid::now_v7())
@@ -72,10 +79,13 @@ pub async fn audit(st: &AppState, guild_id: Uuid, actor: Uuid, action: &str, tar
         .await;
 }
 
+/// The username for the audit log, empty if the user doesn't exist.
 pub async fn user_label(st: &AppState, id: Uuid) -> String {
     sqlx::query_scalar("SELECT username FROM users WHERE id = $1").bind(id).fetch_optional(&st.db).await.ok().flatten().unwrap_or_default()
 }
 
+/// The image type from the file's first bytes, not its name: png, jpg, gif or webp.
+/// `None` for anything else.
 pub fn image_ext(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(&[0x89, b'P', b'N', b'G']) {
         Some("png")
@@ -95,6 +105,7 @@ pub struct Form {
     pub file: Option<(String, Bytes)>,
 }
 
+/// Reads a multipart form: the text fields and the file in the `file` field.
 pub async fn read_form(mut multipart: Multipart) -> Result<Form> {
     let mut form = Form { fields: HashMap::new(), file: None };
     while let Some(field) = multipart.next_field().await.map_err(|e| AppError::Bad(e.to_string()))? {
@@ -111,6 +122,8 @@ pub async fn read_form(mut multipart: Multipart) -> Result<Form> {
     Ok(form)
 }
 
+/// Saves an uploaded image under a new random name and returns it.
+/// Only PNG, JPEG, GIF and WebP up to `max` bytes are accepted.
 pub async fn store_image(st: &AppState, data: &[u8], max: usize) -> Result<String> {
     if data.len() > max {
         return Err(AppError::Bad(format!("The image is too large (max. {} MB)", max / 1024 / 1024)));
@@ -123,6 +136,8 @@ pub async fn store_image(st: &AppState, data: &[u8], max: usize) -> Result<Strin
     Ok(name)
 }
 
+/// Saves the image from an upload form. Animated GIFs are cropped on the server
+/// if the form has `crop` and `size`, other images arrive already cropped by the client.
 pub async fn save_image(st: &AppState, multipart: Multipart) -> Result<String> {
     let form = read_form(multipart).await?;
     let Some((_, data)) = form.file else {
@@ -142,6 +157,7 @@ pub async fn save_image(st: &AppState, multipart: Multipart) -> Result<String> {
     store_image(st, &data, 8 * 1024 * 1024).await
 }
 
+/// Deletes an uploaded file and its thumbnails. Names that could leave the upload folder are ignored.
 pub async fn remove_upload(st: &AppState, name: Option<String>) {
     if let Some(n) = name {
         let base = n.strip_prefix("files/").unwrap_or(&n);

@@ -16,6 +16,7 @@
   let resetToken = $state(tokenFromHash());
   let mode = $state<'login' | 'register' | 'forgot' | 'reset'>(tokenFromHash() ? 'reset' : 'login');
 
+  /** Switches to the reset form when the page is opened from a password reset link. */
   function hashchange() {
     const token = tokenFromHash();
     if (!token) return;
@@ -34,12 +35,17 @@
   let ticket = $state('');
   let code = $state('');
 
+  /** Goes back from the second factor step to the sign-in form. */
   function back() {
     ticket = '';
     code = '';
     error = '';
   }
 
+  /**
+   * Signs in, registers, sends the reset mail or sets the new password, depending on the form.
+   * Sign-in asks for the second factor if the account has it on.
+   */
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     error = '';

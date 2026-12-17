@@ -15,6 +15,7 @@ const TRACKS: [(u128, &str, &str, &str, [i64; 10]); 3] = [
     (3, "age", "Account age", "svg:calendar", YEARS),
 ];
 
+/// The whole seconds since the tick, and moves the tick forward by them, so the rest carries over.
 fn lap(tick: &mut Instant) -> i64 {
     let secs = tick.elapsed().as_secs();
     *tick += Duration::from_secs(secs);
@@ -23,6 +24,9 @@ fn lap(tick: &mut Instant) -> i64 {
 
 const DAILY_CAP: i64 = 16 * 3600;
 
+/// Adds the user's stream and voice time since the last flush to their stats.
+/// Streaming only counts while someone watches, voice only with company and when not away.
+/// Each counts at most 16 hours a day.
 pub async fn flush(st: &AppState, uid: Uuid) {
     let watched = st.hub.watching.iter().any(|e| e.value().contains(&uid));
     let stream = st.hub.streaming.get_mut(&uid).map(|mut t| lap(&mut t)).filter(|_| watched).unwrap_or(0);
@@ -64,6 +68,7 @@ pub async fn flush(st: &AppState, uid: Uuid) {
     .await;
 }
 
+/// Flushes the stats of everyone in voice. Runs every minute.
 pub async fn flush_all(st: &AppState) {
     let users: HashSet<Uuid> = st.hub.voice_tick.iter().map(|e| *e.key()).collect();
     for u in users {
@@ -71,6 +76,8 @@ pub async fn flush_all(st: &AppState) {
     }
 }
 
+/// The automatic badges for stream time, voice time and account age, by the tier reached,
+/// and the progress on all three tracks for the badge sheet.
 pub async fn tracked(st: &AppState, uid: Uuid) -> Result<(Vec<Badge>, Value)> {
     let (created, stream, voice): (chrono::DateTime<chrono::Utc>, i64, i64) = sqlx::query_as(
         "SELECT u.created_at, COALESCE(s.stream_seconds, 0), COALESCE(s.voice_seconds, 0) \
@@ -103,6 +110,7 @@ pub async fn tracked(st: &AppState, uid: Uuid) -> Result<(Vec<Badge>, Value)> {
     Ok((badges, json!({ "colors": TIER_COLORS, "tracks": tracks })))
 }
 
+/// Sends the user's presence and whether they're streaming to everyone who sees them.
 pub async fn broadcast(st: &AppState, uid: Uuid) {
     if let Ok(users) = related_users(st, uid).await {
         let shown = st.hub.visible(&uid);
@@ -119,6 +127,8 @@ pub struct StreamBody {
     on: bool,
 }
 
+/// Marks the user as streaming or not. Streaming needs being in voice.
+/// Starting a stream tells the room who can watch.
 pub async fn set_streaming(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<StreamBody>) -> Result<Json<Value>> {
     flush(&st, uid).await;
     let changed = if b.on && st.hub.voice.contains_key(&uid) {

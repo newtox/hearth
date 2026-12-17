@@ -20,11 +20,13 @@
     d?.resolve(null);
   }
 
+  /** Confirms the dialog with the entered text, or an empty string if it has no input. */
   function submit(e: SubmitEvent) {
     e.preventDefault();
     if (d && !blocked) d.resolve(d.input ? value : '');
   }
 
+  /** Escape cancels only the dialog, not the modal or settings behind it. */
   function key(e: KeyboardEvent) {
     if (!d || e.key !== 'Escape') return;
     e.stopImmediatePropagation();

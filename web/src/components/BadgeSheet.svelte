@@ -39,6 +39,7 @@
   );
   const date = new Intl.DateTimeFormat(locale(), { dateStyle: 'long' });
 
+  /** Escape closes only the sheet, not the profile behind it. */
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.stopPropagation();

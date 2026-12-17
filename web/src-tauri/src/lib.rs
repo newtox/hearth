@@ -5,6 +5,7 @@ mod update {
 
     pub struct Enabled(pub bool);
 
+    /// Fails if this build has no updater configured, e.g. self-built ones.
     fn enabled(app: &AppHandle) -> Result<(), String> {
         if app.state::<Enabled>().0 {
             Ok(())
@@ -13,6 +14,7 @@ mod update {
         }
     }
 
+    /// The version of an available update, or None.
     #[tauri::command]
     pub async fn update_check(app: AppHandle) -> Result<Option<String>, String> {
         enabled(&app)?;
@@ -20,6 +22,7 @@ mod update {
         Ok(update.map(|u| u.version))
     }
 
+    /// Downloads and installs the update, reports the progress as `update-progress` events and restarts.
     #[tauri::command]
     pub async fn update_install(app: AppHandle) -> Result<(), String> {
         enabled(&app)?;

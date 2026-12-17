@@ -11,6 +11,12 @@ export interface SortOptions {
 
 const MARKS = ['drop-before', 'drop-after', 'drop-inside'];
 
+/**
+ * Svelte action that makes list items sortable by dragging, with mouse or touch.
+ * Items of the same `group` are drop targets. `place` decides from the pointer's position
+ * (0 top to 1 bottom) whether the item goes before, after or inside the target, `drop` applies it.
+ * On touch, dragging starts after a long press, and a long press without moving opens the context menu.
+ */
 export function sortable(node: HTMLElement, initial: SortOptions) {
   let opts = initial;
   let start: { x: number; y: number; id: number; touch: boolean } | null = null;
@@ -20,6 +26,7 @@ export function sortable(node: HTMLElement, initial: SortOptions) {
   let target: { el: HTMLElement; id: string; place: Place } | null = null;
   let moved = false;
 
+  /** Writes the item's group and ID to the element, so other items can find it as a drop target. */
   function mark() {
     node.dataset.sortGroup = opts.group;
     node.dataset.sortId = opts.id;
@@ -33,6 +40,7 @@ export function sortable(node: HTMLElement, initial: SortOptions) {
     target = null;
   }
 
+  /** Starts the drag and shows the ghost label next to the pointer. */
   function begin() {
     dragging = true;
     node.classList.add('dragging');
@@ -44,6 +52,7 @@ export function sortable(node: HTMLElement, initial: SortOptions) {
     document.body.append(ghost);
   }
 
+  /** Scrolls the list while the pointer is near its top or bottom edge. */
   function scrollNear(y: number) {
     const box = node.closest('.scroll') as HTMLElement | null;
     if (!box) return;
@@ -52,6 +61,10 @@ export function sortable(node: HTMLElement, initial: SortOptions) {
     else if (y > r.bottom - 36) box.scrollTop += 10;
   }
 
+  /**
+   * Follows the pointer: starts the drag after a few pixels, moves the ghost and marks the drop target.
+   * On touch, moving before the long press is over cancels, so the list can still be scrolled.
+   */
   function move(e: PointerEvent) {
     if (!start || e.pointerId !== start.id) return;
     const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
@@ -84,10 +97,12 @@ export function sortable(node: HTMLElement, initial: SortOptions) {
     }
   }
 
+  /** Stops the page from scrolling while an item is dragged on touch. */
   function stopTouch(e: TouchEvent) {
     if (dragging) e.preventDefault();
   }
 
+  /** Removes the listeners and the ghost after a drag ended or was cancelled. */
   function finish() {
     if (timer) clearTimeout(timer);
     timer = null;
@@ -108,6 +123,7 @@ export function sortable(node: HTMLElement, initial: SortOptions) {
     finish();
   }
 
+  /** Drops the item on the marked target. A long press without moving opens the context menu instead. */
   function up(e: PointerEvent) {
     if (!start || e.pointerId !== start.id) return;
     if (start.touch && dragging && !moved) {
@@ -126,6 +142,7 @@ export function sortable(node: HTMLElement, initial: SortOptions) {
     if (done) opts.drop(opts.id, done.id, done.place);
   }
 
+  /** Swallows the click that follows a drag, so the item isn't opened as well. */
   function swallowClick() {
     const swallow = (ev: Event) => {
       ev.stopPropagation();
@@ -135,6 +152,7 @@ export function sortable(node: HTMLElement, initial: SortOptions) {
     setTimeout(() => node.removeEventListener('click', swallow, { capture: true }), 0);
   }
 
+  /** Prepares a drag on pointer down. Inputs and `[data-no-drag]` elements don't start one. */
   function down(e: PointerEvent) {
     if (opts.enabled === false || e.button !== 0 || start) return;
     if ((e.target as HTMLElement).closest('input, textarea, select, [data-no-drag]')) return;

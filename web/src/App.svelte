@@ -44,6 +44,7 @@
   let swipe: { x: number; y: number; t: number } | null = null;
   let lastPane = app.pane;
 
+  /** Remembers where a swipe starts on narrow screens, unless a dialog or menu is open or it starts in a field. */
   function touchStart(e: TouchEvent) {
     swipe = null;
     if (!narrow() || e.touches.length !== 1 || app.modal || app.profile || app.menu) return;
@@ -52,6 +53,7 @@
     swipe = { x: p.clientX, y: p.clientY, t: Date.now() };
   }
 
+  /** A quick horizontal swipe switches between the side list, the chat and the member list. */
   function touchEnd(e: TouchEvent) {
     if (!swipe) return;
     const p = e.changedTouches[0];

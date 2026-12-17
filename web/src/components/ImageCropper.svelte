@@ -23,10 +23,12 @@
   const scale = $derived(base * zoom);
   const size = $derived({ w: natural.w * scale, h: natural.h * scale });
 
+  /** Limits the image's position so it always covers the crop area. */
   function clamp(x: number, y: number) {
     return { x: Math.min(0, Math.max(W - size.w, x)), y: Math.min(0, Math.max(H - size.h, y)) };
   }
 
+  /** Centers the loaded image at the smallest zoom that fills the crop area. */
   function loaded() {
     if (!img) return;
     natural = { w: img.naturalWidth, h: img.naturalHeight };
@@ -40,6 +42,7 @@
     untrack(() => natural.w && loaded());
   });
 
+  /** Zooms to the level (1 to 4) around the point, so that point stays where it is. */
   function setZoom(next: number, cx = W / 2, cy = H / 2) {
     const z = Math.min(4, Math.max(1, next));
     const ix = (cx - pos.x) / scale;
@@ -64,6 +67,7 @@
     setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX - r.left, e.clientY - r.top);
   }
 
+  /** Arrow keys move the image (5 px, 20 px with Shift), + and - zoom. */
   function key(e: KeyboardEvent) {
     const step = e.shiftKey ? 20 : 5;
     const moves: Record<string, [number, number]> = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
@@ -74,6 +78,10 @@
     else if (e.key === '-') setZoom(zoom / 1.1);
   }
 
+  /**
+   * Crops the image to WebP and resolves the cropper with it.
+   * GIFs stay as they are and only get the crop attached, so the server can crop them with their animation.
+   */
   async function save() {
     if (!c || !img) return;
     if (c.file.type === 'image/gif') {

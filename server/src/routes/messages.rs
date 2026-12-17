@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 
+/// The files of the custom emojis (`<:name:file>`) and stickers (`<sticker:name:file>`) in a message.
 fn emoji_files(content: &str) -> Vec<&str> {
     content
         .split('<')
@@ -19,6 +20,7 @@ fn emoji_files(content: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Without Use External Emojis, only the guild's own custom emojis and stickers may be used. DMs allow all.
 async fn check_emojis(st: &AppState, a: &super::channels::Access, content: &str) -> Result<()> {
     let Some(gid) = a.channel.guild_id else { return Ok(()) };
     if a.perms & perms::USE_EXTERNAL_EMOJIS != 0 {
@@ -32,6 +34,7 @@ async fn check_emojis(st: &AppState, a: &super::channels::Access, content: &str)
     if used.iter().all(|f| own.iter().any(|o| o == f)) { Ok(()) } else { bad("You cannot use emojis from other servers here") }
 }
 
+/// Whether the text mentions @everyone or @here as a word of its own, not inside a name or address.
 fn pings_everyone(content: &str) -> bool {
     let lower = content.to_lowercase();
     let bytes = lower.as_bytes();
@@ -45,10 +48,15 @@ fn pings_everyone(content: &str) -> bool {
     })
 }
 
+/// The IDs of the roles mentioned as `<@&id>`.
 fn role_ids(content: &str) -> Vec<Uuid> {
     content.split("<@&").skip(1).filter_map(|part| Uuid::parse_str(part.split('>').next()?).ok()).collect()
 }
 
+/// Which mentions of the message actually ping: @everyone only with Mention Everyone,
+/// roles only if they're mentionable or the author has Mention Everyone.
+///
+/// Returns whether @everyone pings and the pinged roles.
 async fn mentions(st: &AppState, a: &super::channels::Access, content: &str) -> Result<(bool, Vec<Uuid>)> {
     let Some(gid) = a.channel.guild_id else { return Ok((false, Vec::new())) };
     let all = a.perms & perms::MENTION_EVERYONE != 0;
@@ -66,6 +74,8 @@ async fn mentions(st: &AppState, a: &super::channels::Access, content: &str) -> 
     Ok((everyone, roles))
 }
 
+/// Turns message rows into the API format with attachments, reactions, polls and a short preview
+/// of the replied-to message. Loads all of it in a few queries for the whole list.
 async fn to_json(st: &AppState, rows: &[MessageRow]) -> Result<Vec<Value>> {
     let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
     let attachments: Vec<Attachment> = sqlx::query_as("SELECT id, message_id, filename, file, size, is_image FROM attachments WHERE message_id = ANY($1) ORDER BY id")
@@ -128,6 +138,8 @@ async fn to_json(st: &AppState, rows: &[MessageRow]) -> Result<Vec<Value>> {
         .collect())
 }
 
+/// Records that the user joined a DM call. The first one starts a call message in the chat,
+/// later ones are added to its participants.
 pub async fn call_joined(st: &AppState, room: Uuid, user: Uuid) -> Result<()> {
     let existing = st.hub.calls.get(&room).map(|m| *m);
     let id = match existing {
@@ -147,6 +159,7 @@ pub async fn call_joined(st: &AppState, room: Uuid, user: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Ends the call message once the last participant has left the room.
 pub async fn call_left(st: &AppState, room: Uuid) -> Result<()> {
     if st.hub.voice.iter().any(|e| *e.value() == room) {
         return Ok(());
@@ -159,6 +172,7 @@ pub async fn call_left(st: &AppState, room: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Loads one message in the API format.
 async fn fetch(st: &AppState, id: Uuid) -> Result<Value> {
     let row: MessageRow = sqlx::query_as(&format!("{MESSAGE_SELECT} WHERE m.id = $1")).bind(id).fetch_one(&st.db).await?;
     Ok(to_json(st, &[row]).await?.remove(0))
@@ -170,6 +184,7 @@ pub struct ListQuery {
     limit: Option<i64>,
 }
 
+/// The channel's messages before `before`, oldest first, at most 100 (50 by default).
 pub async fn list(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>, Query(q): Query<ListQuery>) -> Result<Json<Vec<Value>>> {
     access(&st, uid, cid, 0).await?;
     let mut rows: Vec<MessageRow> = sqlx::query_as(&format!(
@@ -203,6 +218,8 @@ pub struct PollBody {
     hours: Option<i64>,
 }
 
+/// Uploads a file for a message that's sent afterwards. Images keep their type, other files
+/// are stored without extension under files/, so the browser downloads them instead of opening them.
 pub async fn upload(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>, multipart: Multipart) -> Result<Json<Value>> {
     access(&st, uid, cid, perms::SEND_MESSAGES | perms::ATTACH_FILES).await?;
     st.limits.check(format!("upload:{uid}"), 20, Duration::from_secs(60))?;
@@ -233,6 +250,8 @@ pub async fn upload(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(ci
     Ok(Json(json!({ "id": id, "filename": filename, "file": file, "size": data.len(), "is_image": is_image })))
 }
 
+/// Sends a message with text, attachments, a poll or a reply. At most 10 messages in 10 seconds.
+/// Blocked users can't message each other, and sending reopens a closed DM.
 pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>, Json(b): Json<MessageBody>) -> Result<Json<Value>> {
     crate::routes::account::require_verified(&st, uid).await?;
     let a = access(&st, uid, cid, perms::SEND_MESSAGES).await?;
@@ -319,6 +338,7 @@ pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(ci
     Ok(Json(msg))
 }
 
+/// Edits the text of the user's own message. Mentions are checked again.
 pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, mid)): Path<(Uuid, Uuid)>, Json(b): Json<MessageBody>) -> Result<Json<Value>> {
     let a = access(&st, uid, cid, perms::SEND_MESSAGES).await?;
     let content = b.content.trim();
@@ -344,6 +364,8 @@ pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((c
     Ok(Json(msg))
 }
 
+/// Deletes a message with its files. Others' messages need Manage Messages,
+/// or in group chats the delete rule. Deleting others' messages is logged.
 pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, mid)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     let a = access(&st, uid, cid, 0).await?;
     let author: Uuid = sqlx::query_scalar("SELECT author_id FROM messages WHERE id = $1 AND channel_id = $2").bind(mid).bind(cid).fetch_one(&st.db).await?;
@@ -373,6 +395,7 @@ pub struct ReactBody {
     on: bool,
 }
 
+/// Whether the reaction is a custom emoji (`<:name:file>`) or a single Unicode emoji.
 fn valid_emoji(e: &str) -> bool {
     if let Some(inner) = e.strip_prefix("<:").and_then(|x| x.strip_suffix('>')) {
         let mut parts = inner.split(':');
@@ -385,6 +408,7 @@ fn valid_emoji(e: &str) -> bool {
     !e.is_empty() && e.len() <= 32 && e.chars().all(|c| !c.is_ascii() && !c.is_control() && !c.is_alphabetic())
 }
 
+/// Adds or removes the user's reaction. At most 20 different reactions per message.
 pub async fn react(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, mid)): Path<(Uuid, Uuid)>, Json(b): Json<ReactBody>) -> Result<Json<Value>> {
     let a = access(&st, uid, cid, if b.on { perms::ADD_REACTIONS } else { 0 }).await?;
     st.limits.check(format!("react:{uid}"), 30, Duration::from_secs(10))?;
@@ -412,6 +436,7 @@ pub async fn react(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((ci
     Ok(Json(json!({})))
 }
 
+/// Tells the channel's viewers that the user is typing.
 pub async fn typing(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>) -> Result<Json<Value>> {
     let a = access(&st, uid, cid, perms::SEND_MESSAGES).await?;
     st.hub.send(&viewers(&st, &a.channel).await?, "TYPING_START", json!({ "channel_id": cid, "user_id": uid }));
@@ -423,6 +448,8 @@ pub struct VoteBody {
     option_ids: Vec<Uuid>,
 }
 
+/// Replaces the user's votes in a poll. Ended polls can't be voted in,
+/// and single-choice polls take one option.
 pub async fn vote(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, mid)): Path<(Uuid, Uuid)>, Json(b): Json<VoteBody>) -> Result<Json<Value>> {
     let a = access(&st, uid, cid, 0).await?;
     st.limits.check(format!("react:{uid}"), 30, Duration::from_secs(10))?;
@@ -458,6 +485,7 @@ pub async fn vote(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid
     Ok(Json(json!({})))
 }
 
+/// Fails unless the user may pin here: Pin Messages in guilds, the pin rule in groups, always in DMs.
 async fn may_pin(st: &AppState, uid: Uuid, a: &super::channels::Access) -> Result<()> {
     let allowed = match a.channel.guild_id {
         Some(_) => a.perms & perms::PIN_MESSAGES != 0,
@@ -466,6 +494,7 @@ async fn may_pin(st: &AppState, uid: Uuid, a: &super::channels::Access) -> Resul
     if allowed { Ok(()) } else { Err(AppError::Forbidden) }
 }
 
+/// The channel's pinned messages, most recently pinned first.
 pub async fn pins(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>) -> Result<Json<Vec<Value>>> {
     access(&st, uid, cid, 0).await?;
     let rows: Vec<MessageRow> = sqlx::query_as(&format!("{MESSAGE_SELECT} WHERE m.channel_id = $1 AND m.pinned_at IS NOT NULL ORDER BY m.pinned_at DESC"))
@@ -475,6 +504,7 @@ pub async fn pins(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid)
     Ok(Json(to_json(&st, &rows).await?))
 }
 
+/// Pins or unpins a message. At most 50 pinned messages per channel.
 async fn set_pin(st: &AppState, uid: Uuid, cid: Uuid, mid: Uuid, pinned: bool) -> Result<Json<Value>> {
     let a = access(st, uid, cid, 0).await?;
     may_pin(st, uid, &a).await?;
@@ -537,10 +567,12 @@ struct Filters {
     pinned: bool,
 }
 
+/// Normalizes a username from the search: without @, spaces collapsed, lowercase. `None` if empty.
 fn name(raw: Option<&str>) -> Option<String> {
     raw.map(|a| a.trim().trim_start_matches('@').split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()).filter(|a| !a.is_empty())
 }
 
+/// Adds the search filters to the query: channels, text, author, mention, has:… and the date range.
 fn push_filters(qb: &mut sqlx::QueryBuilder<'_, sqlx::Postgres>, f: &Filters) {
     qb.push(" WHERE m.channel_id = ANY(").push_bind(f.ids.clone()).push(")");
     if let Some(p) = &f.pattern {
@@ -580,6 +612,8 @@ fn push_filters(qb: &mut sqlx::QueryBuilder<'_, sqlx::Postgres>, f: &Filters) {
     }
 }
 
+/// Searches the messages of a channel or of all visible channels of a guild.
+/// Text needs at least 2 characters unless filters are used. Returns 25 results per page and the total.
 pub async fn search(State(st): State<AppState>, AuthUser(uid): AuthUser, Query(q): Query<SearchQuery>) -> Result<Json<Value>> {
     st.limits.check(format!("search:{uid}"), 30, Duration::from_secs(60))?;
     let text = q.q.as_deref().unwrap_or("").trim().to_string();

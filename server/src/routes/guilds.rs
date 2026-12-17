@@ -7,10 +7,13 @@ use uuid::Uuid;
 
 pub const ALL: &[&str] = &["guild", "roles", "channels", "members", "emojis"];
 
+/// The whole guild as the user sees it, see `snapshot_parts`.
 pub async fn snapshot(st: &AppState, guild_id: Uuid, user_id: Uuid) -> Result<Value> {
     snapshot_parts(st, guild_id, user_id, ALL).await
 }
 
+/// The requested parts of the guild as the user sees it: roles, emojis, members, and the channels
+/// the user can view with their permissions there and who is in voice.
 pub async fn snapshot_parts(st: &AppState, guild_id: Uuid, user_id: Uuid, parts: &[&str]) -> Result<Value> {
     let ctx = perms::ctx(&st.db, guild_id, user_id).await?;
     let want = |p: &str| parts.contains(&p);
@@ -70,6 +73,7 @@ pub async fn snapshot_parts(st: &AppState, guild_id: Uuid, user_id: Uuid, parts:
     Ok(v)
 }
 
+/// The guild's members with their roles and presence.
 async fn members(st: &AppState, guild_id: Uuid) -> Result<Vec<Member>> {
     let mut members: Vec<Member> = sqlx::query_as(
         "SELECT u.id, u.username, u.display_name, u.avatar, m.nickname, m.joined_at, m.timeout_until, \
@@ -97,6 +101,7 @@ pub struct CreateGuild {
     channel: Option<String>,
 }
 
+/// Creates a guild with @everyone, a category and a text channel. At most 50 owned guilds per user.
 pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<CreateGuild>) -> Result<Json<Value>> {
     crate::routes::account::require_verified(&st, uid).await?;
     let name = clean_name(&b.name, 60, "Name")?;
@@ -139,6 +144,7 @@ pub struct PartsQuery {
     parts: Option<String>,
 }
 
+/// The guild, or only the parts given in `?parts=`, e.g. after a GUILD_REFRESH.
 pub async fn get(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>, axum::extract::Query(q): axum::extract::Query<PartsQuery>) -> Result<Json<Value>> {
     let parts: Vec<&str> = match q.parts.as_deref() {
         Some(list) => list.split(',').map(str::trim).filter(|p| ALL.contains(p)).collect(),
@@ -154,6 +160,7 @@ pub struct UpdateGuild {
     owner_id: Option<Uuid>,
 }
 
+/// Changes the guild's name or description. Only the owner can hand the ownership to another member.
 pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>, Json(b): Json<UpdateGuild>) -> Result<Json<Value>> {
     let ctx = perms::ctx(&st.db, gid, uid).await?;
     ctx.require(perms::MANAGE_GUILD)?;
@@ -179,6 +186,7 @@ pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gi
     Ok(Json(snapshot(&st, gid, uid).await?))
 }
 
+/// The guild's audit log, newest first.
 pub async fn audit_log(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::MANAGE_GUILD)?;
     let rows: Vec<(Uuid, String, String, String, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
@@ -193,6 +201,7 @@ pub async fn audit_log(State(st): State<AppState>, AuthUser(uid): AuthUser, Path
         .collect::<Vec<_>>())))
 }
 
+/// Uploads a new guild icon and deletes the old one.
 pub async fn set_icon(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>, multipart: Multipart) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::MANAGE_GUILD)?;
     let name = save_image(&st, multipart).await?;
@@ -203,6 +212,7 @@ pub async fn set_icon(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(
     Ok(Json(json!({ "icon": name })))
 }
 
+/// Removes the guild icon.
 pub async fn clear_icon(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::MANAGE_GUILD)?;
     let old: Option<String> = sqlx::query_scalar("SELECT icon FROM guilds WHERE id = $1").bind(gid).fetch_one(&st.db).await?;
@@ -212,6 +222,7 @@ pub async fn clear_icon(State(st): State<AppState>, AuthUser(uid): AuthUser, Pat
     Ok(Json(json!({ "icon": null })))
 }
 
+/// Deletes the guild with everything in it. Only the owner can do this.
 pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>) -> Result<Json<Value>> {
     if !perms::ctx(&st.db, gid, uid).await?.owner {
         return Err(AppError::Forbidden);

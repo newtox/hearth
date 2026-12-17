@@ -14,10 +14,12 @@
   let code = $state(initial);
   let preview = $state<{ guild_id: string; name: string; icon: string | null; members: number } | null>(null);
 
+  /** The invite code from a code or a full invite link. */
   function parse(v: string) {
     return v.trim().split('/').pop() ?? '';
   }
 
+  /** Adds the created or joined guild and opens it. */
   async function finish(g: Guild | undefined) {
     if (!g) return;
     putGuild(g);
@@ -31,6 +33,7 @@
     finish(await attempt(api<Guild>('POST', '/guilds', { name, category: t('create_join_general'), channel: t('create_join_general_channel') })));
   }
 
+  /** Loads the invite's guild for a preview before joining. */
   async function look(e: SubmitEvent) {
     e.preventDefault();
     preview = (await attempt(api('GET', `/invites/${encodeURIComponent(parse(code))}`))) ?? null;

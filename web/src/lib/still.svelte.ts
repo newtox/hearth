@@ -3,10 +3,15 @@ import { asset } from './api';
 const frames = $state<Record<string, string>>({});
 const pending = new Set<string>();
 
+/** Whether the image could be animated (GIF or WebP). */
 export function isAnimated(url: string | null | undefined) {
   return !!url && /\.(gif|webp)(\?|$)/i.test(url);
 }
 
+/**
+ * Draws the image scaled down to `size` on its shorter side, halving step by step for better quality.
+ * Returns a PNG data URL of the first frame.
+ */
 function render(img: HTMLImageElement, size: number) {
   let source: CanvasImageSource = img;
   let w = img.naturalWidth;
@@ -34,6 +39,10 @@ function render(img: HTMLImageElement, size: number) {
   return out.toDataURL('image/png');
 }
 
+/**
+ * A still, scaled copy of the image, so animated avatars only move on hover.
+ * Returns null until it's ready, the component re-renders then. Falls back to the original if it can't be drawn.
+ */
 export function frame(url: string, size: number) {
   const key = `${size}|${url}`;
   if (frames[key]) return frames[key];
@@ -54,15 +63,18 @@ export function frame(url: string, size: number) {
   return null;
 }
 
+/** The thumbnail size to load for an image shown at `px` CSS pixels on this screen. */
 export function sizeFor(px: number) {
   const want = px * Math.max(1, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
   return [32, 64, 128, 256].find((s) => s >= want) ?? 256;
 }
 
+/** The image as a still if it could be animated, otherwise the URL itself. */
 export function still(url: string) {
   return isAnimated(url) ? frame(url, 1024) : url;
 }
 
+/** The CSS background for an upload, moving only if `moving` is set. */
 export function backdrop(file: string | null | undefined, moving: boolean) {
   const url = asset(file);
   if (!url) return null;
@@ -70,6 +82,10 @@ export function backdrop(file: string | null | undefined, moving: boolean) {
   return shown ? `url(${shown})` : null;
 }
 
+/**
+ * Svelte action that reports hover and focus of the surrounding button, link or list item,
+ * so an avatar inside it starts moving when the whole row is hovered.
+ */
 export function hoverHost(node: HTMLElement, set: (on: boolean) => void) {
   const host = (node.parentElement?.closest('button, a, article, li, [role="button"], [data-hover]') as HTMLElement | null) ?? node;
   const enter = () => set(true);

@@ -19,6 +19,10 @@
     for (const cat of g.channels.filter((c) => c.kind === 'category')) groups.push({ category: cat, items: text.filter((c) => c.parent_id === cat.id) });
     return groups.filter((x) => x.items.length || (x.category && manage));
   });
+  /**
+   * Where a dragged channel or category would go. Categories only go before or after other categories,
+   * channels can also be dropped into a category.
+   */
   function sortPlace(dragId: string, targetId: string, ratio: number): Place | null {
     if (!g || dragId === targetId) return null;
     const drag = g.channels.find((c) => c.id === dragId);
@@ -29,6 +33,7 @@
     return ratio < 0.5 ? 'before' : 'after';
   }
 
+  /** Moves the channel or category and saves the new order and parents of all channels. */
   async function sortDrop(dragId: string, targetId: string, place: Place) {
     if (!g) return;
     const all = g.channels;

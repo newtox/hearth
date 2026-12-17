@@ -4,10 +4,12 @@ use sha1::Sha1;
 const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 pub const STEP: i64 = 30;
 
+/// A new random 160-bit TOTP secret, Base32-encoded.
 pub fn new_secret() -> String {
     encode(&rand::random::<[u8; 20]>())
 }
 
+/// Encodes bytes as Base32 without padding, as authenticator apps expect it.
 pub fn encode(bytes: &[u8]) -> String {
     let mut out = String::new();
     let mut buffer = 0u32;
@@ -26,6 +28,7 @@ pub fn encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Decodes Base32, ignoring spaces, padding and case. `None` for invalid characters.
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut buffer = 0u32;
@@ -42,6 +45,7 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The six-digit TOTP code for a time step (RFC 6238 with HMAC-SHA1).
 pub fn code_at(secret: &[u8], step: i64) -> String {
     let mut mac = Hmac::<Sha1>::new_from_slice(secret).expect("hmac accepts any key length");
     mac.update(&step.to_be_bytes());
@@ -51,10 +55,14 @@ pub fn code_at(secret: &[u8], step: i64) -> String {
     format!("{:06}", value % 1_000_000)
 }
 
+/// The current 30-second time step.
 pub fn now_step() -> i64 {
     chrono::Utc::now().timestamp() / STEP
 }
 
+/// Checks a code against the current step and one step before and after, to allow for clock drift.
+/// Steps up to `after` are rejected, so a code can't be used twice.
+/// Returns the matching step, which the caller stores as the new `after`.
 pub fn matching_step(secret: &str, code: &str, after: i64) -> Option<i64> {
     let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
     if code.len() != 6 {
@@ -65,6 +73,7 @@ pub fn matching_step(secret: &str, code: &str, after: i64) -> Option<i64> {
     (now - 1..=now + 1).find(|&s| s > after && code_at(&key, s) == code)
 }
 
+/// The `otpauth://` link for the QR code that adds the account to an authenticator app.
 pub fn uri(secret: &str, account: &str, issuer: &str) -> String {
     let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
     format!("otpauth://totp/{}:{}?secret={secret}&issuer={}&algorithm=SHA1&digits=6&period={STEP}", enc(issuer), enc(account), enc(issuer))

@@ -12,11 +12,13 @@ pub struct InviteBody {
     expires_in_hours: Option<i64>,
 }
 
+/// A random 10-character invite code without characters that are easy to mix up, like l, I, 0 and O.
 fn code() -> String {
     const CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     rand::random::<[u8; 10]>().iter().map(|b| CHARS[*b as usize % CHARS.len()] as char).collect()
 }
 
+/// Creates an invite, optionally limited in uses and lifetime (at most a year).
 pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>, body: Option<Json<InviteBody>>) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::CREATE_INVITE)?;
     let b = body.map(|b| b.0).unwrap_or_default();
@@ -33,6 +35,7 @@ pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gi
     Ok(Json(json!({ "code": code, "max_uses": b.max_uses, "expires_at": expires, "uses": 0 })))
 }
 
+/// The guild's invites with their uses and creator. Needs Manage Server.
 pub async fn list(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::MANAGE_GUILD)?;
     let rows: Vec<(String, i32, Option<i32>, Option<DateTime<Utc>>, String)> = sqlx::query_as(
@@ -53,6 +56,7 @@ pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((g
     Ok(Json(json!({})))
 }
 
+/// The guild of an invite that exists, isn't used up and hasn't expired. `NotFound` otherwise.
 async fn valid(st: &AppState, code: &str) -> Result<Uuid> {
     let row: Option<(Uuid, i32, Option<i32>, Option<DateTime<Utc>>)> = sqlx::query_as("SELECT guild_id, uses, max_uses, expires_at FROM invites WHERE code = $1")
         .bind(code)
@@ -65,6 +69,7 @@ async fn valid(st: &AppState, code: &str) -> Result<Uuid> {
     Ok(gid)
 }
 
+/// The guild's name, icon and member count for an invite, before joining.
 pub async fn preview(State(st): State<AppState>, AuthUser(_): AuthUser, Path(code): Path<String>) -> Result<Json<Value>> {
     let gid = valid(&st, &code).await?;
     let (name, icon, members): (String, Option<String>, i64) = sqlx::query_as(
@@ -76,6 +81,8 @@ pub async fn preview(State(st): State<AppState>, AuthUser(_): AuthUser, Path(cod
     Ok(Json(json!({ "guild_id": gid, "name": name, "icon": icon, "members": members })))
 }
 
+/// Joins the guild through an invite and returns it. Banned users can't join.
+/// A use is only counted for new members, and the last use can't be taken twice.
 pub async fn join(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(code): Path<String>) -> Result<Json<Value>> {
     crate::routes::account::require_verified(&st, uid).await?;
     let gid = valid(&st, &code).await?;

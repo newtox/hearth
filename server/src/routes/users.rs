@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+/// Fills in the user's presence and whether they're streaming, as others see it.
 pub fn decorate(st: &AppState, u: &mut PublicUser) {
     let shown = st.hub.visible(&u.id);
     u.online = shown;
@@ -12,6 +13,7 @@ pub fn decorate(st: &AppState, u: &mut PublicUser) {
     u.streaming = shown && st.hub.streaming.contains_key(&u.id);
 }
 
+/// The user's public profile with presence, badges and badge progress.
 pub async fn public_user(st: &AppState, id: Uuid) -> Result<PublicUser> {
     let mut u: PublicUser = sqlx::query_as(&format!("SELECT {USER_COLS} FROM users WHERE id = $1")).bind(id).fetch_one(&st.db).await?;
     decorate(st, &mut u);
@@ -21,6 +23,7 @@ pub async fn public_user(st: &AppState, id: Uuid) -> Result<PublicUser> {
     Ok(u)
 }
 
+/// The user's own profile, with what only they see: email, status, two-factor and whether voice is set up.
 pub async fn me_json(st: &AppState, id: Uuid) -> Result<Value> {
     let user = public_user(st, id).await?;
     let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1").bind(id).fetch_one(&st.db).await?;
@@ -36,6 +39,7 @@ pub async fn me_json(st: &AppState, id: Uuid) -> Result<Value> {
     Ok(v)
 }
 
+/// Sends the user's updated profile to everyone who sees them.
 pub async fn announce(st: &AppState, id: Uuid) -> Result<()> {
     let user = public_user(st, id).await?;
     st.hub.send(&related_users(st, id).await?, "USER_UPDATE", &user);
@@ -54,6 +58,7 @@ pub struct UpdateMe {
     status: Option<String>,
 }
 
+/// Changes display name, bio, accent color or status. The status takes effect at once.
 pub async fn update_me(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<UpdateMe>) -> Result<Json<Value>> {
     if let Some(n) = &b.display_name {
         let n = clean_name(n, 32, "Display name")?;
@@ -86,6 +91,7 @@ pub async fn update_me(State(st): State<AppState>, AuthUser(uid): AuthUser, Json
     Ok(Json(me_json(&st, uid).await?))
 }
 
+/// Saves an uploaded avatar or banner and deletes the old one. `column` is `avatar` or `banner`.
 async fn set_image(st: &AppState, uid: Uuid, column: &str, multipart: Multipart) -> Result<Json<Value>> {
     let name = save_image(st, multipart).await?;
     let old: Option<String> = sqlx::query_scalar(&format!("SELECT {column} FROM users WHERE id = $1")).bind(uid).fetch_one(&st.db).await?;
@@ -103,6 +109,7 @@ pub async fn set_banner(State(st): State<AppState>, AuthUser(uid): AuthUser, mul
     set_image(&st, uid, "banner", multipart).await
 }
 
+/// Removes the avatar or banner. `column` is `avatar` or `banner`.
 async fn clear_image(st: &AppState, uid: Uuid, column: &str) -> Result<Json<Value>> {
     let old: Option<String> = sqlx::query_scalar(&format!("SELECT {column} FROM users WHERE id = $1")).bind(uid).fetch_one(&st.db).await?;
     sqlx::query(&format!("UPDATE users SET {column} = NULL WHERE id = $1")).bind(uid).execute(&st.db).await?;
@@ -119,6 +126,7 @@ pub async fn clear_banner(State(st): State<AppState>, AuthUser(uid): AuthUser) -
     clear_image(&st, uid, "banner").await
 }
 
+/// A user's profile, with the note the requesting user wrote about them.
 pub async fn get_user(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(id): Path<Uuid>) -> Result<Json<PublicUser>> {
     let mut user = public_user(&st, id).await?;
     if id != uid {
@@ -132,6 +140,7 @@ pub struct NoteBody {
     note: String,
 }
 
+/// Saves a private note about another user, at most 256 characters. An empty note deletes it.
 pub async fn set_note(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(id): Path<Uuid>, Json(b): Json<NoteBody>) -> Result<Json<Value>> {
     let note = b.note.trim();
     if note.chars().count() > 256 {
@@ -153,6 +162,7 @@ pub async fn set_note(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(
     Ok(Json(json!({ "note": note })))
 }
 
+/// Hides a DM from the user's list. It comes back with the next message or call.
 pub async fn close_dm(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>) -> Result<Json<Value>> {
     let done = sqlx::query("UPDATE dm_recipients r SET hidden = true FROM channels c WHERE c.id = r.channel_id AND c.kind = 'dm' AND r.channel_id = $1 AND r.user_id = $2")
         .bind(cid)
@@ -166,6 +176,7 @@ pub async fn close_dm(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(
     Ok(Json(json!({})))
 }
 
+/// Shows a hidden DM again to the recipients who closed it.
 pub async fn reopen_dm(st: &AppState, cid: Uuid) -> Result<()> {
     let back: Vec<Uuid> = sqlx::query_scalar("UPDATE dm_recipients SET hidden = false WHERE channel_id = $1 AND hidden RETURNING user_id").bind(cid).fetch_all(&st.db).await?;
     if !back.is_empty() {
@@ -175,6 +186,7 @@ pub async fn reopen_dm(st: &AppState, cid: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// A DM or group chat as the client needs it: recipients, name, icon, roles, settings and who's in the call.
 pub async fn dm_json(st: &AppState, channel_id: Uuid) -> Result<Value> {
     let mut recipients: Vec<PublicUser> = sqlx::query_as(&format!(
         "SELECT {USER_COLS} FROM users WHERE id IN (SELECT user_id FROM dm_recipients WHERE channel_id = $1)"
@@ -198,6 +210,8 @@ pub struct OpenDm {
     user_id: Uuid,
 }
 
+/// Opens the DM with a user, or the existing one. New DMs need a shared server or a friendship,
+/// and aren't possible between users who blocked each other.
 pub async fn open_dm(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<OpenDm>) -> Result<Json<Value>> {
     crate::routes::account::require_verified(&st, uid).await?;
     if b.user_id == uid {

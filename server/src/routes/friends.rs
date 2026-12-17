@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 
+/// Whether the two users are friends.
 pub async fn are_friends(st: &AppState, a: Uuid, b: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM friendships WHERE status = 'accepted' AND ((user_id = $1 AND friend_id = $2) OR (user_id = $2 AND friend_id = $1)))",
@@ -16,6 +17,7 @@ pub async fn are_friends(st: &AppState, a: Uuid, b: Uuid) -> Result<bool> {
     .await?)
 }
 
+/// Whether either user blocked the other.
 pub async fn blocked_between(st: &AppState, a: Uuid, b: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM blocks WHERE (user_id = $1 AND blocked_id = $2) OR (user_id = $2 AND blocked_id = $1))")
         .bind(a)
@@ -24,6 +26,7 @@ pub async fn blocked_between(st: &AppState, a: Uuid, b: Uuid) -> Result<bool> {
         .await?)
 }
 
+/// The users whose IDs the subquery `filter` returns, sorted by name. `$1` in it is the user.
 async fn users(st: &AppState, filter: &str, uid: Uuid) -> Result<Vec<PublicUser>> {
     let mut list: Vec<PublicUser> = sqlx::query_as(&format!("SELECT {USER_COLS} FROM users WHERE id IN ({filter}) ORDER BY username")).bind(uid).fetch_all(&st.db).await?;
     for u in &mut list {
@@ -32,6 +35,7 @@ async fn users(st: &AppState, filter: &str, uid: Uuid) -> Result<Vec<PublicUser>
     Ok(list)
 }
 
+/// The user's friends, incoming and outgoing friend requests and blocked users.
 pub async fn list_json(st: &AppState, uid: Uuid) -> Result<Value> {
     Ok(json!({
         "friends": users(st, "SELECT CASE WHEN user_id = $1 THEN friend_id ELSE user_id END FROM friendships WHERE status = 'accepted' AND (user_id = $1 OR friend_id = $1)", uid).await?,
@@ -41,6 +45,7 @@ pub async fn list_json(st: &AppState, uid: Uuid) -> Result<Value> {
     }))
 }
 
+/// Tells both users to reload their friend lists.
 fn notify(st: &AppState, a: Uuid, b: Uuid) {
     st.hub.send(&[a, b], "FRIENDS_UPDATE", json!({}));
 }
@@ -55,6 +60,8 @@ pub struct AddBody {
     user_id: Option<Uuid>,
 }
 
+/// Sends a friend request by username or ID. If the other one already sent one,
+/// this accepts it instead. Not possible between users who blocked each other.
 pub async fn add(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<AddBody>) -> Result<Json<Value>> {
     crate::routes::account::require_verified(&st, uid).await?;
     st.limits.check(format!("friend:{uid}"), 20, Duration::from_secs(60))?;
@@ -93,6 +100,7 @@ pub async fn add(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): J
     Ok(Json(json!({})))
 }
 
+/// Accepts a friend request from the user.
 pub async fn accept(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(target): Path<Uuid>) -> Result<Json<Value>> {
     let done = sqlx::query("UPDATE friendships SET status = 'accepted' WHERE user_id = $1 AND friend_id = $2 AND status = 'pending'")
         .bind(target)
@@ -106,6 +114,7 @@ pub async fn accept(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(ta
     Ok(Json(json!({})))
 }
 
+/// Ends a friendship, or withdraws or declines a request.
 pub async fn remove(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(target): Path<Uuid>) -> Result<Json<Value>> {
     sqlx::query("DELETE FROM friendships WHERE (user_id = $1 AND friend_id = $2) OR (user_id = $2 AND friend_id = $1)")
         .bind(uid)
@@ -116,6 +125,7 @@ pub async fn remove(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(ta
     Ok(Json(json!({})))
 }
 
+/// Blocks the user. An existing friendship or request is removed.
 pub async fn block(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(target): Path<Uuid>) -> Result<Json<Value>> {
     if target == uid {
         return bad("You cannot block yourself");

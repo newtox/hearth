@@ -22,6 +22,7 @@
   });
 
   let slim = $state(read());
+  /** Whether the slim member list was turned on before. */
   function read() {
     try {
       return localStorage.getItem('hearth_members_slim') === '1';

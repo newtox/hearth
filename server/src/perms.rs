@@ -49,14 +49,18 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// Whether the member has all the given permissions guild-wide.
     pub fn has(&self, p: i64) -> bool {
         self.base & p == p
     }
 
+    /// Fails with `Forbidden` unless the member has the permissions guild-wide.
     pub fn require(&self, p: i64) -> Result<()> {
         if self.has(p) { Ok(()) } else { Err(AppError::Forbidden) }
     }
 
+    /// The member's permissions in a channel with these overwrites. Admins have all of them,
+    /// members in timeout can only view.
     pub fn in_channel(&self, ows: &[&Overwrite]) -> i64 {
         if self.base & ADMINISTRATOR != 0 {
             return ALL;
@@ -67,6 +71,8 @@ impl Ctx {
         self.overwritten(ows)
     }
 
+    /// Applies the channel overwrites in Discord's order: @everyone first, then all the member's roles
+    /// together, then the member's own overwrite.
     fn overwritten(&self, ows: &[&Overwrite]) -> i64 {
         let mut p = self.base;
         if let Some(o) = ows.iter().find(|o| o.target_id == self.everyone) {
@@ -85,6 +91,9 @@ impl Ctx {
     }
 }
 
+/// Loads the member's permission context in the guild: roles, guild-wide permissions, highest role
+/// position and timeout. Owners and admins get all permissions.
+/// Fails with `NotFound` if the user isn't a member.
 pub async fn ctx(db: &PgPool, guild_id: Uuid, user_id: Uuid) -> Result<Ctx> {
     let row: Option<(Uuid, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
         "SELECT g.owner_id, m.timeout_until FROM guilds g JOIN members m ON m.guild_id = g.id WHERE g.id = $1 AND m.user_id = $2",
@@ -118,6 +127,8 @@ pub async fn ctx(db: &PgPool, guild_id: Uuid, user_id: Uuid) -> Result<Ctx> {
     })
 }
 
+/// The position of the user's highest role, `i32::MAX` for the owner, -1 if they aren't a member.
+/// Used to check who may manage whom.
 pub async fn top_position(db: &PgPool, guild_id: Uuid, user_id: Uuid) -> Result<i32> {
     match ctx(db, guild_id, user_id).await {
         Ok(c) => Ok(c.top),

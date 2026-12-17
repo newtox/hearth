@@ -6,6 +6,7 @@
 
   let { compact = false }: { compact?: boolean } = $props();
 
+  /** Svelte action that plays the video track in the element. */
   function show(node: HTMLVideoElement, track: any) {
     track.attach(node);
     return { destroy: () => track.detach(node) };
@@ -14,6 +15,7 @@
   const key = untrack(() => compact) ? 'hearth_stream_h_call' : 'hearth_stream_h';
   let height = $state(Number(localStorage.getItem(key)) || 0);
 
+  /** Lets the user drag the stream's height and remembers it. */
   function resize(e: PointerEvent) {
     const fig = (e.currentTarget as HTMLElement).parentElement?.querySelector('video, .closed') as HTMLElement | null;
     const start = { y: e.clientY, h: fig?.getBoundingClientRect().height ?? 300 };
@@ -35,6 +37,7 @@
     handle.addEventListener('pointercancel', up);
   }
 
+  /** Goes back to the automatic height. */
   function resetSize() {
     height = 0;
     try {
@@ -48,6 +51,7 @@
     else fig?.requestFullscreen?.().catch(() => {});
   }
 
+  /** The names of the users watching the user's stream. */
   function viewers(userId: string) {
     return (voice.watchers[userId] ?? []).map((id) => voice.names[id] ?? '?');
   }

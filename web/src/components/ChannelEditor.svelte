@@ -41,6 +41,7 @@
     app.modal = null;
   }
 
+  /** Closes the editor, after asking if there are unsaved changes. */
   async function dismiss() {
     if (!dirty || (await ask({ title: t('unsaved_title'), text: t('unsaved_text'), confirm: t('unsaved_discard'), danger: true }))) close();
   }
@@ -58,6 +59,7 @@
     saveNow();
   }
 
+  /** Creates the channel, or saves the changed settings and permission rules of an existing one. */
   async function saveNow() {
     if (saving) return;
     saving = true;
@@ -75,6 +77,11 @@
     }
   }
 
+  /**
+   * Saves the permission rules by deleting, adding and changing overwrites one by one.
+   * If they match the category's rules, the channel is synced with it instead.
+   * Resolves with whether everything was saved.
+   */
   async function saveRules(ch: Channel) {
     const cat = kind !== 'category' && parent ? g.channels.find((c) => c.id === parent) : undefined;
     if (cat && key(draft) === key(cat.overwrites)) return !!(await attempt(api('POST', `/channels/${ch.id}/sync`)));
@@ -137,11 +144,13 @@
       .map((x) => ({ title: x.title, perms: CHANNEL_PERMISSIONS.filter((p) => x.bits.includes(p.bit)) })),
   );
 
+  /** The rule for the permission in the draft: 1 allowed, -1 denied, 0 inherited. */
   function rule(targetId: string, bit: number) {
     const o = draft.find((x) => x.target_id === targetId);
     return o && o.allow & bit ? 1 : o && o.deny & bit ? -1 : 0;
   }
 
+  /** Sets the rule for the permission in the draft: 1 allows, -1 denies, 0 inherits. */
   function setState(targetId: string, bit: number, value: number, kind: 'role' | 'member' = 'role') {
     const o = draft.find((x) => x.target_id === targetId);
     let allow = (o?.allow ?? 0) & ~bit;
@@ -154,6 +163,7 @@
     } else draft.push({ target_id: targetId, kind, allow, deny });
   }
 
+  /** Adds a role or member to the list of rule targets and selects it. */
   function pick(id: string, kind: 'role' | 'member') {
     if (!targets.some((x) => x.id === id)) extra = [...extra, { id, kind }];
     selected = id;
@@ -169,6 +179,7 @@
     ]);
   }
 
+  /** Removes the selected role or member and its rules. @everyone stays. */
   function removeTarget() {
     if (!current || current.id === everyone.id) return;
     const id = current.id;
@@ -177,6 +188,7 @@
     selected = everyone.id;
   }
 
+  /** Copies the category's rules into the draft, after asking. */
   async function syncNow() {
     if (parentCat && (await ask({ title: t('channel_editor_sync_title'), text: t('channel_editor_sync_text', { name: parentCat.name }), confirm: t('channel_editor_sync_now') }))) {
       draft = parentCat.overwrites.map((o) => ({ ...o }));

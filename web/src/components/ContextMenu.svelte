@@ -21,11 +21,13 @@
     open = null;
   }
 
+  /** The area the menu has to fit in: the app's frame, or the window. */
   function area(el: HTMLElement) {
     const frame = el.closest('.framed');
     return frame ? frame.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
   }
 
+  /** The menu's position near the point, moved so it stays inside the area. */
   function place(el: HTMLElement, x: number, y: number) {
     const r = el.getBoundingClientRect();
     const a = area(el);
@@ -47,6 +49,10 @@
     return el?.querySelector<HTMLButtonElement>('button:not(:disabled)');
   }
 
+  /**
+   * Opens the submenu next to the item, on the left if there's no room on the right.
+   * With `focus`, its first entry is focused for keyboard use.
+   */
   async function showSub(i: number, button: HTMLElement, focus = false) {
     if (open === i) {
       if (focus) first(side)?.focus({ preventScroll: true });
@@ -62,6 +68,7 @@
     if (focus) first(side)?.focus({ preventScroll: true });
   }
 
+  /** Runs the entry's action, or opens its submenu. The menu stays open for entries with `keep`. */
   function run(item: Item, i: number | null, e: MouseEvent | KeyboardEvent) {
     if (flag(item.disabled)) return;
     if (item.items && i !== null) {
@@ -72,6 +79,7 @@
     if (!item.keep) close();
   }
 
+  /** Keyboard control: arrows move through entries and in and out of submenus, Escape closes. */
   function keys(e: KeyboardEvent, inSub: boolean) {
     const list = [...((inSub ? side : root)?.querySelectorAll<HTMLElement>('button:not(:disabled), input') ?? [])];
     const i = list.indexOf(document.activeElement as HTMLElement);
@@ -99,6 +107,7 @@
     }
   }
 
+  /** Closes the menu on a click outside of it. */
   function outside(e: PointerEvent) {
     if (!menu) return;
     const target = e.target as Node;

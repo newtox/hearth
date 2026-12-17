@@ -36,6 +36,7 @@
   const number = new Intl.NumberFormat(locale());
   const close = () => (app.modal = null);
 
+  /** Opens a menu with the roles the member doesn't have yet and the user may assign. */
   function addRole(e: MouseEvent) {
     const list = g.roles.filter((r) => !r.is_default && !m!.roles.includes(r.id) && mod.roleEditable(g, r));
     openMenu(

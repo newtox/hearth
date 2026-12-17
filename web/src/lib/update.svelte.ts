@@ -23,6 +23,7 @@ const android = isTauri && /android/i.test(navigator.userAgent);
 const repoUrl = ((import.meta.env.VITE_REPO_URL as string | undefined) ?? 'https://github.com/newtox/hearth').replace(/\/+$/, '');
 const repo = repoUrl.replace(/^https?:\/\/github\.com\//, '');
 
+/** Whether version a is newer than b, comparing the numbers part by part. */
 function newer(a: string, b: string) {
   const parts = (v: string) => v.replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
   const [x, y] = [parts(a), parts(b)];
@@ -32,12 +33,14 @@ function newer(a: string, b: string) {
   return false;
 }
 
+/** The version of the desktop or Android app, empty on the web. */
 async function ownVersion(): Promise<string> {
   if (desktop) return desktop.version().catch(() => '');
   if (tauri) return tauri.invoke('plugin:app|version').catch(() => '');
   return '';
 }
 
+/** The latest GitHub release and the link to get it: the APK on Android, otherwise the release page. */
 async function latestRelease() {
   const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
   if (!res.ok) throw new Error(String(res.status));
@@ -48,6 +51,7 @@ async function latestRelease() {
   return { version: String(data.tag_name ?? '').replace(/^v/, ''), url };
 }
 
+/** Stores the update check's result. A new version shows the banner again even if the old one was dismissed. */
 function found(version: string | null, mode: Mode | null, url = '') {
   const fresh = version !== update.latest || mode !== update.mode;
   update.latest = version;
@@ -56,6 +60,7 @@ function found(version: string | null, mode: Mode | null, url = '') {
   if (fresh) update.hidden = false;
 }
 
+/** Whether the server has a newer build of the web app than the one loaded. */
 async function checkWeb() {
   const res = await fetch(`${import.meta.env.BASE_URL}version.json`, { cache: 'no-store' });
   if (!res.ok) return false;
@@ -65,6 +70,7 @@ async function checkWeb() {
   return available;
 }
 
+/** Whether GitHub has a newer release than the installed app. */
 async function checkRelease() {
   const release = await latestRelease();
   const available = !!update.current && !!release.version && newer(release.version, update.current);
@@ -72,6 +78,10 @@ async function checkRelease() {
   return available;
 }
 
+/**
+ * Looks for an update in the way that fits the platform: a new web build, the desktop app's
+ * own updater, or the GitHub releases. A manual check also reports that there's none.
+ */
 export async function checkForUpdate(manual = false) {
   if (update.busy) return;
   try {
@@ -99,6 +109,7 @@ export async function checkForUpdate(manual = false) {
   }
 }
 
+/** Listens for the download progress of the app's updater. */
 async function onProgress(fn: (percent: number) => void) {
   if (desktop) desktop.onUpdateProgress(fn);
   else if (tauri) {
@@ -109,6 +120,10 @@ async function onProgress(fn: (percent: number) => void) {
 
 let listening = false;
 
+/**
+ * Installs the update: reloads the web app, opens the download page, or lets the app's updater
+ * download and install it with a progress bar.
+ */
 export async function installUpdate() {
   if (!update.mode || update.busy) return;
   if (update.mode === 'reload') return location.reload();
@@ -129,6 +144,10 @@ export async function installUpdate() {
 
 let started = false;
 
+/**
+ * Checks for updates soon after start, then regularly (30 minutes on the web, 6 hours in the apps)
+ * and when the app comes back after being in the background for a while.
+ */
 export function watchUpdates() {
   if (started) return;
   started = true;

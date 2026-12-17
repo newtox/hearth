@@ -5,6 +5,7 @@ let seq = 0;
 let leaving = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+/** The open layer the back button closes next: the highest priority, then the newest. */
 function top() {
   let best: Layer | null = null;
   for (const l of state.layers) {
@@ -16,6 +17,11 @@ function top() {
 
 const onSentinel = () => history.state?.hearth === 'back';
 
+/**
+ * Keeps one history entry on top while a layer is open, so the back button closes it
+ * instead of leaving the page. When the last layer closes, the entry is removed again, slightly
+ * delayed so a layer that opens right after doesn't cause an extra step.
+ */
 function sync() {
   clearTimeout(timer);
   timer = undefined;
@@ -33,6 +39,10 @@ function sync() {
   }
 }
 
+/**
+ * Lets the back button (or the Android back gesture) close something, e.g. a dialog or menu.
+ * Higher `prio` closes first, `active` says whether it's open right now. Returns a function that unregisters it.
+ */
 export function onBack(close: () => void, prio = 10, active: () => boolean = () => true) {
   const layer = { id: ++seq, prio, active, close };
   state.layers.push(layer);
@@ -41,6 +51,7 @@ export function onBack(close: () => void, prio = 10, active: () => boolean = () 
   };
 }
 
+/** Svelte action for `onBack`: closes the element's layer with the back button while it's mounted. */
 export function backLayer(node: HTMLElement, close: () => void) {
   let current = close;
   const off = onBack(() => current());

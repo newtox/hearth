@@ -26,6 +26,7 @@ pub struct Device {
 impl FromRequestParts<AppState> for Device {
     type Rejection = AppError;
 
+    /// Reads the device info for the session list: user agent, which Hearth client and the IP.
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self> {
         let ClientIp(ip) = ClientIp::from_request_parts(parts, st).await?;
         let header = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
@@ -38,10 +39,13 @@ impl FromRequestParts<AppState> for Device {
     }
 }
 
+/// The SHA-256 hash of a token. Only hashes are stored, so a database leak doesn't reveal sessions.
 pub fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
+/// Finds the session for a token. Updates its last-seen time and device info at most every
+/// two minutes, so not every request writes. Returns the user and session ID.
 pub async fn session_from_token(db: &PgPool, token: &str, device: Option<&Device>) -> Option<(Uuid, Uuid)> {
     let hash = hash_token(token);
     let row: Option<(Uuid, Uuid, bool)> = sqlx::query_as("SELECT user_id, id, last_seen < now() - interval '2 minutes' OR (user_agent = '' AND $2) FROM sessions WHERE token_hash = $1")
@@ -67,6 +71,7 @@ pub async fn session_from_token(db: &PgPool, token: &str, device: Option<&Device
     Some((user, session))
 }
 
+/// The token from the `Authorization: Bearer` header.
 pub fn bearer(parts: &Parts) -> Option<&str> {
     parts.headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
 }
@@ -92,6 +97,7 @@ impl FromRequestParts<AppState> for AuthSession {
     }
 }
 
+/// Hashes a password with Argon2 on a blocking thread, it's slow on purpose.
 pub async fn hash_password(password: String) -> Result<String> {
     tokio::task::spawn_blocking(move || {
         let salt = SaltString::encode_b64(&rand::random::<[u8; 16]>()).map_err(|e| AppError::Internal(e.to_string()))?;
@@ -104,6 +110,7 @@ pub async fn hash_password(password: String) -> Result<String> {
     .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
+/// Checks a password against its Argon2 hash on a blocking thread.
 pub async fn verify_password(password: String, hash: String) -> bool {
     tokio::task::spawn_blocking(move || {
         PasswordHash::new(&hash).map(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok()).unwrap_or(false)
@@ -112,6 +119,7 @@ pub async fn verify_password(password: String, hash: String) -> bool {
     .unwrap_or(false)
 }
 
+/// Creates a session for the device and returns its token.
 pub async fn create_session(db: &PgPool, user_id: Uuid, device: &Device) -> Result<String> {
     let token = hex::encode(rand::random::<[u8; 32]>());
     sqlx::query("INSERT INTO sessions (token_hash, user_id, user_agent, client, ip) VALUES ($1, $2, $3, $4, $5)")
@@ -125,6 +133,8 @@ pub async fn create_session(db: &PgPool, user_id: Uuid, device: &Device) -> Resu
     Ok(token)
 }
 
+/// Signs the user in. With two-factor authentication on, it returns a ticket for
+/// the second step instead of a token. The ticket is valid for ten minutes.
 pub async fn sign_in(st: &AppState, user_id: Uuid, device: &Device) -> Result<Json<Value>> {
     let two_factor: bool = sqlx::query_scalar("SELECT totp_secret IS NOT NULL FROM users WHERE id = $1").bind(user_id).fetch_one(&st.db).await?;
     if !two_factor {
@@ -141,6 +151,8 @@ pub async fn sign_in(st: &AppState, user_id: Uuid, device: &Device) -> Result<Js
     Ok(Json(json!({ "two_factor": true, "ticket": ticket })))
 }
 
+/// Checks a TOTP code, or else a recovery code, which is used up by this.
+/// A TOTP code can't be used twice.
 pub async fn check_second_factor(st: &AppState, user_id: Uuid, code: &str) -> Result<bool> {
     let (secret, last): (Option<String>, i64) = sqlx::query_as("SELECT totp_secret, totp_last_step FROM users WHERE id = $1").bind(user_id).fetch_one(&st.db).await?;
     let Some(secret) = secret else { return Ok(false) };
@@ -166,6 +178,8 @@ pub struct SecondFactor {
     code: String,
 }
 
+/// The second sign-in step: checks the code for the ticket and creates the session.
+/// The ticket expires after five wrong codes.
 pub async fn login_second_factor(State(st): State<AppState>, device: Device, Json(b): Json<SecondFactor>) -> Result<Json<Value>> {
     st.limits.check(format!("login2fa:{}", device.ip), 20, Duration::from_secs(300))?;
     let hash = hash_token(b.ticket.trim());
@@ -186,6 +200,8 @@ pub async fn login_second_factor(State(st): State<AppState>, device: Device, Jso
     Ok(Json(json!({ "token": token })))
 }
 
+/// Collapses whitespace and checks the username: 2–32 characters, letters, digits, spaces, `.`, `_` and `-`.
+/// `None` if it isn't valid.
 pub fn clean_username(raw: &str) -> Option<String> {
     let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let ok = (2..=32).contains(&name.chars().count()) && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-'));
@@ -200,6 +216,8 @@ pub struct Register {
     lang: Option<String>,
 }
 
+/// Creates an account and signs it in. The very first account becomes admin and gets the staff badge.
+/// Without a mail server, email addresses count as verified at once.
 pub async fn register(State(st): State<AppState>, device: Device, Json(b): Json<Register>) -> Result<Json<Value>> {
     let ip = device.ip.clone();
     st.limits.check(format!("register:{ip}"), 20, Duration::from_secs(3600))?;
@@ -252,6 +270,8 @@ pub struct Login {
     password: String,
 }
 
+/// Signs in with username or email and password. For unknown users a password is still hashed,
+/// so the response time doesn't reveal whether the account exists.
 pub async fn login(State(st): State<AppState>, device: Device, Json(b): Json<Login>) -> Result<Json<Value>> {
     let ip = device.ip.clone();
     st.limits.check(format!("login:{ip}"), 10, Duration::from_secs(60))?;
@@ -273,6 +293,7 @@ pub async fn login(State(st): State<AppState>, device: Device, Json(b): Json<Log
     sign_in(&st, id, &device).await
 }
 
+/// Ends the session of the token used.
 pub async fn logout(State(st): State<AppState>, parts: Parts) -> Result<Json<Value>> {
     if let Some(token) = bearer(&parts) {
         sqlx::query("DELETE FROM sessions WHERE token_hash = $1").bind(hash_token(token)).execute(&st.db).await?;

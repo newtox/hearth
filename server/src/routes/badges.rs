@@ -8,11 +8,13 @@ use uuid::Uuid;
 
 pub const ICONS: [&str; 13] = ["crown", "wrench", "shield", "gem", "star", "heart", "bolt", "flame", "leaf", "gamepad", "broadcast", "mic", "calendar"];
 
+/// Fails with `Forbidden` unless the user is an instance admin.
 async fn require_admin(st: &AppState, uid: Uuid) -> Result<()> {
     let admin: bool = sqlx::query_scalar(&format!("SELECT {ADMIN_EXPR} FROM users WHERE id = $1")).bind(uid).fetch_one(&st.db).await?;
     if admin { Ok(()) } else { Err(AppError::Forbidden) }
 }
 
+/// All badges that can be granted, in their display order.
 pub async fn list(State(st): State<AppState>, AuthUser(_): AuthUser) -> Result<Json<Vec<Badge>>> {
     Ok(Json(sqlx::query_as("SELECT id, name, description, icon, color, translations, grants_admin FROM badges ORDER BY position, name").fetch_all(&st.db).await?))
 }
@@ -49,6 +51,7 @@ struct Clean {
     grants_admin: bool,
 }
 
+/// Translates the texts from English with DeepL. `None` without an API key or if it fails.
 async fn deepl(texts: &[&str], lang: &str) -> Option<Vec<String>> {
     let key = std::env::var("DEEPL_API_KEY").ok().filter(|k| !k.trim().is_empty())?;
     let host = if key.trim().ends_with(":fx") { "https://api-free.deepl.com" } else { "https://api.deepl.com" };
@@ -64,10 +67,13 @@ async fn deepl(texts: &[&str], lang: &str) -> Option<Vec<String>> {
     body["translations"].as_array().map(|list| list.iter().filter_map(|t| t["text"].as_str().map(str::to_string)).collect())
 }
 
+/// Whether a DeepL API key is set, so missing badge translations are filled in.
 pub fn translation_available() -> bool {
     std::env::var("DEEPL_API_KEY").is_ok_and(|k| !k.trim().is_empty())
 }
 
+/// Checks a badge: name, description, a built-in icon or a single emoji, and a color.
+/// Missing German and Danish texts are translated with DeepL, if available.
 async fn clean(b: BadgeBody) -> Result<Clean> {
     let name = clean_name(&b.name, 32, "Name")?;
     let icon = b.icon.trim().to_string();
@@ -105,6 +111,7 @@ async fn clean(b: BadgeBody) -> Result<Clean> {
     Ok(Clean { name, description, icon, color, translations: Value::Object(out), grants_admin: b.grants_admin })
 }
 
+/// Creates a badge. Admins only.
 pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<BadgeBody>) -> Result<Json<Badge>> {
     require_admin(&st, uid).await?;
     let c = clean(b).await?;
@@ -124,6 +131,7 @@ pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b)
     ))
 }
 
+/// Changes a badge and updates the profiles of everyone who has it. Admins only.
 pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(bid): Path<Uuid>, Json(b): Json<BadgeBody>) -> Result<Json<Badge>> {
     require_admin(&st, uid).await?;
     let c = clean(b).await?;
@@ -145,6 +153,7 @@ pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(bi
     Ok(Json(badge))
 }
 
+/// Deletes a badge and takes it away from everyone. Admins only.
 pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(bid): Path<Uuid>) -> Result<Json<Value>> {
     require_admin(&st, uid).await?;
     let holders: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM user_badges WHERE badge_id = $1").bind(bid).fetch_all(&st.db).await?;
@@ -160,6 +169,7 @@ pub struct GrantBody {
     since: Option<chrono::NaiveDate>,
 }
 
+/// Gives a user a badge. `since` backdates it, e.g. for something earned before Hearth. Admins only.
 pub async fn grant(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((target, bid)): Path<(Uuid, Uuid)>, body: Option<Json<GrantBody>>) -> Result<Json<Value>> {
     require_admin(&st, uid).await?;
     let since = body.and_then(|b| b.0.since);
@@ -180,6 +190,7 @@ pub async fn grant(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((ta
     Ok(Json(json!({})))
 }
 
+/// Takes a badge away from a user. Admins only.
 pub async fn revoke(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((target, bid)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     require_admin(&st, uid).await?;
     sqlx::query("DELETE FROM user_badges WHERE user_id = $1 AND badge_id = $2").bind(target).bind(bid).execute(&st.db).await?;

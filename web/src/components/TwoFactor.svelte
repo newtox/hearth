@@ -24,6 +24,7 @@
     if (on) loadRemaining();
   });
 
+  /** Loads how many backup codes are left. */
   async function loadRemaining() {
     const r = await attempt(api<{ remaining: number }>('GET', '/users/@me/2fa'));
     remaining = r?.remaining ?? null;
@@ -44,6 +45,7 @@
     code = '';
   }
 
+  /** Runs the request with the busy state on. Errors are shown as a toast, as with `attempt`. */
   async function run<T>(p: Promise<T>) {
     busy = true;
     const r = await attempt(p);
@@ -51,6 +53,7 @@
     return r;
   }
 
+  /** Checks the password and starts the setup with a new secret to scan. */
   async function start(e: SubmitEvent) {
     e.preventDefault();
     const r = await run(api<{ secret: string; uri: string }>('POST', '/users/@me/2fa/setup', { password }));
@@ -60,6 +63,7 @@
     step = 'scan';
   }
 
+  /** Turns two-factor on with the first code from the app and shows the backup codes. */
   async function confirm(e: SubmitEvent) {
     e.preventDefault();
     const r = await run(api<{ codes: string[] }>('POST', '/users/@me/2fa/enable', { code }));
@@ -79,6 +83,7 @@
     toast(t('two_factor_disabled'));
   }
 
+  /** Creates new backup codes. The old ones stop working. */
   async function renew(e: SubmitEvent) {
     e.preventDefault();
     const r = await run(api<{ codes: string[] }>('POST', '/users/@me/2fa/codes', { password, code }));

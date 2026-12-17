@@ -4,6 +4,10 @@ type Pending = { file: File; url: string; shape: CropShape; resolve: (file: File
 
 export const crop = $state<{ current: Pending | null }>({ current: null });
 
+/**
+ * Opens the cropper for the image and resolves with the cropped file, or null if cancelled.
+ * Opening another one cancels the current one.
+ */
 export function cropImage(file: File, shape: CropShape) {
   crop.current?.resolve(null);
   return new Promise<File | null>((resolve) => {
@@ -21,6 +25,7 @@ export function cropImage(file: File, shape: CropShape) {
   });
 }
 
+/** Takes the file chosen in a file input and crops it. Clears the input, so the same file can be picked again. */
 export async function pickImage(e: Event, shape: CropShape) {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];

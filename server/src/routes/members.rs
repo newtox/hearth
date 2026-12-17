@@ -12,6 +12,7 @@ pub struct UpdateMember {
     timeout_minutes: Option<i64>,
 }
 
+/// Fails unless the member's highest role is above the target's. The owner outranks everyone.
 async fn outranks(st: &AppState, ctx: &perms::Ctx, gid: Uuid, target: Uuid) -> Result<()> {
     if ctx.owner {
         return Ok(());
@@ -22,6 +23,9 @@ async fn outranks(st: &AppState, ctx: &perms::Ctx, gid: Uuid, target: Uuid) -> R
     Ok(())
 }
 
+/// Changes a member's nickname, roles or timeout (at most 28 days, 0 ends it).
+/// Members can change their own nickname, everything else needs the right permission
+/// and a higher role than the target.
 pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((gid, target)): Path<(Uuid, Uuid)>, Json(b): Json<UpdateMember>) -> Result<Json<Value>> {
     let ctx = perms::ctx(&st.db, gid, uid).await?;
     perms::ctx(&st.db, gid, target).await?;
@@ -95,6 +99,7 @@ pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((g
     Ok(Json(json!({})))
 }
 
+/// Removes the member from the guild with their channel overwrites and takes them out of voice.
 async fn remove(st: &AppState, gid: Uuid, target: Uuid) -> Result<()> {
     let users = guild_audience(st, gid).await?;
     let mut tx = st.db.begin().await?;
@@ -112,6 +117,7 @@ async fn remove(st: &AppState, gid: Uuid, target: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Kicks a member, or leaves the guild when it's the user themselves. The owner can't leave.
 pub async fn kick(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((gid, target)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     let ctx = perms::ctx(&st.db, gid, uid).await?;
     if target == uid {
@@ -137,6 +143,7 @@ pub struct BanBody {
     reason: String,
 }
 
+/// Bans a member with an optional reason (at most 300 characters) and removes them.
 pub async fn ban(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((gid, target)): Path<(Uuid, Uuid)>, body: Option<Json<BanBody>>) -> Result<Json<Value>> {
     let ctx = perms::ctx(&st.db, gid, uid).await?;
     ctx.require(perms::BAN_MEMBERS)?;
@@ -160,6 +167,7 @@ pub async fn ban(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((gid,
     Ok(Json(json!({})))
 }
 
+/// Lifts a ban, so the user can join again.
 pub async fn unban(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((gid, target)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::BAN_MEMBERS)?;
     sqlx::query("DELETE FROM bans WHERE guild_id = $1 AND user_id = $2").bind(gid).bind(target).execute(&st.db).await?;
@@ -167,6 +175,7 @@ pub async fn unban(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((gi
     Ok(Json(json!({})))
 }
 
+/// The guild's banned users with their reasons.
 pub async fn bans(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::BAN_MEMBERS)?;
     let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
@@ -178,6 +187,8 @@ pub async fn bans(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid)
     Ok(Json(json!(rows.into_iter().map(|r| json!({ "id": r.0, "username": r.1, "display_name": r.2, "reason": r.3 })).collect::<Vec<_>>())))
 }
 
+/// A short overview of a member for moderators: their messages, links and media in the guild,
+/// audit log entries and account age.
 pub async fn summary(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((gid, target)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     let ctx = perms::ctx(&st.db, gid, uid).await?;
     let moderator = perms::ADMINISTRATOR | perms::MODERATE_MEMBERS | perms::KICK_MEMBERS | perms::BAN_MEMBERS | perms::MANAGE_ROLES | perms::MANAGE_NICKNAMES | perms::MANAGE_MESSAGES;

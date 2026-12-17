@@ -34,6 +34,7 @@
 
   type Option = { id: string; icon?: string; title: string; hint?: string; user?: { id: string; name: string; avatar: string | null }; apply: () => void };
 
+  /** Adds the filter's keyword to the query, so its value can be typed or picked. */
   function start(key: FilterKey) {
     const base = query.trimEnd();
     query = `${base}${base ? ' ' : ''}${keyword(key)}:`;
@@ -41,6 +42,7 @@
     input?.focus();
   }
 
+  /** Fills in the value of the filter being typed, with quotes if it has spaces. */
   function fill(value: string) {
     if (!current) return;
     query = `${query.slice(0, current.start)}${keyword(current.key)}:${/\s/.test(value) ? `"${value}"` : value} `;
@@ -97,6 +99,10 @@
     runSearch(query.trim());
   }
 
+  /**
+   * Arrows move through the suggestions, Enter picks one or searches,
+   * Escape closes the suggestions, then clears the search.
+   */
   function key(e: KeyboardEvent) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (!options.length) return;

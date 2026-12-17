@@ -11,6 +11,8 @@ fn var(name: &str) -> Option<String> {
 }
 
 impl Mailer {
+    /// Sets up the mailer from the `SMTP_*` variables. TLS mode defaults to implicit TLS on port 465
+    /// and STARTTLS otherwise. Returns `None` if host or sender aren't set, then mails are off.
     pub fn from_env() -> Option<Self> {
         let host = var("SMTP_HOST")?;
         let from = var("SMTP_FROM")?;
@@ -28,6 +30,7 @@ impl Mailer {
         Some(Self { transport: builder.build(), from })
     }
 
+    /// Sends a plain text mail. Returns whether it was sent, failures are only logged.
     pub async fn send(&self, to: &str, subject: &str, body: String) -> bool {
         let Ok(from) = self.from.parse() else { return false };
         let Ok(to) = to.parse() else { return false };

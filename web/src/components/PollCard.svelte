@@ -12,6 +12,7 @@
   const closed = $derived(!!poll.expires_at && Date.parse(poll.expires_at) < Date.now());
   const date = new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' });
 
+  /** Votes for the option, or takes the vote back. Single-choice polls replace the earlier vote. */
   function vote(id: string) {
     const mine = poll.options.filter((o) => o.voters.includes(me)).map((o) => o.id);
     const next = mine.includes(id) ? mine.filter((x) => x !== id) : poll.multi ? [...mine, id] : [id];

@@ -6,6 +6,7 @@
 
   const shape = $derived(badge.icon.startsWith('svg:') ? BADGE_ICONS[badge.icon.slice(4)] : null);
 
+  /** Svelte action that fits the viewBox to the icon's path, so all badge icons look the same size. */
   function fit(svg: SVGSVGElement, _d: string) {
     const apply = () => {
       const path = svg.querySelector('path');

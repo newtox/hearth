@@ -15,6 +15,10 @@ const allowed = new Set(['media', 'notifications', 'display-capture', 'fullscree
 let win = null;
 let patchBay = null;
 
+/**
+ * Loads venmic, which shares the system's audio during screen sharing through PipeWire.
+ * Returns false if it or PipeWire isn't available. Loaded once, on first use.
+ */
 function loadPatchBay() {
   if (patchBay !== null) return patchBay;
   try {
@@ -28,6 +32,7 @@ function loadPatchBay() {
 
 let updater = null;
 
+/** Loads the auto updater. Returns false for unpacked builds and Flatpak, which update differently. */
 function loadUpdater() {
   if (updater !== null) return updater;
   updater = false;
@@ -49,6 +54,7 @@ const repo = (() => {
   return target ? `${target.owner}/${target.repo}` : 'newtox/hearth';
 })();
 
+/** Whether version a is newer than b, comparing the numbers part by part. */
 function newer(a, b) {
   const parts = (v) => String(v).replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
   const [x, y] = [parts(a), parts(b)];
@@ -56,6 +62,7 @@ function newer(a, b) {
   return false;
 }
 
+/** The Flatpak bundle of the latest GitHub release, or null if there's none or it isn't newer. */
 async function flatpakRelease() {
   const res = await net.fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Hearth' } });
   if (!res.ok) throw new Error(String(res.status));
@@ -65,6 +72,7 @@ async function flatpakRelease() {
   return asset && newer(version, app.getVersion()) ? { version, url: asset.browser_download_url, size: asset.size } : null;
 }
 
+/** Runs a command on the host system from inside the Flatpak. Resolves with whether it succeeded. */
 function host(args) {
   return new Promise((resolve) => {
     const child = spawn('flatpak-spawn', ['--host', ...args], { stdio: 'ignore' });
@@ -73,6 +81,7 @@ function host(args) {
   });
 }
 
+/** Whether the Flatpak is installed for the user or system-wide, as flatpak's option. */
 function flatpakScope() {
   try {
     return /^app-path=.*\/\.local\/share\/flatpak\//m.test(fs.readFileSync('/.flatpak-info', 'utf8')) ? '--user' : '--system';
@@ -81,6 +90,10 @@ function flatpakScope() {
   }
 }
 
+/**
+ * Downloads the latest Flatpak bundle with progress, installs it on the host and restarts the app.
+ * Resolves with false if there's no update or it fails.
+ */
 async function installFlatpak() {
   const release = await flatpakRelease();
   if (!release) return false;
@@ -105,11 +118,13 @@ async function installFlatpak() {
   return true;
 }
 
+/** The process ID of Electron's audio service, so its own output is left out of the shared audio. */
 function audioServicePid() {
   const service = app.getAppMetrics().find((m) => m.type === 'Utility' && /audio/i.test(`${m.name ?? ''} ${m.serviceName ?? ''}`));
   return service ? String(service.pid) : String(process.pid);
 }
 
+/** The saved window size and position, or an empty object. */
 function readState() {
   try {
     return JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
@@ -118,6 +133,7 @@ function readState() {
   }
 }
 
+/** Saves the window's size, position and whether it's maximized. */
 function saveState() {
   if (!win || win.isDestroyed()) return;
   const state = { bounds: win.getNormalBounds(), maximized: win.isMaximized() };
@@ -126,6 +142,7 @@ function saveState() {
   } catch {}
 }
 
+/** Shows a window to choose the screen or window to share. Resolves with the source, or null if cancelled. */
 function pick(sources) {
   return new Promise((resolve) => {
     const picker = new BrowserWindow({
@@ -157,6 +174,10 @@ function pick(sources) {
   });
 }
 
+/**
+ * Opens the main window where it was last, without a system frame.
+ * Links to other sites open in the browser instead of the app.
+ */
 function createWindow() {
   const state = readState();
   win = new BrowserWindow({

@@ -50,6 +50,7 @@ export const PERMISSIONS: { bit: number; name: string; hint: string }[] = [
 
 export const CHANNEL_PERMISSIONS = PERMISSIONS.filter((p) => [P.VIEW_CHANNEL, P.SEND_MESSAGES, P.ATTACH_FILES, P.ADD_REACTIONS, P.USE_EXTERNAL_EMOJIS, P.MENTION_EVERYONE, P.PIN_MESSAGES, P.MANAGE_MESSAGES, P.CONNECT, P.SPEAK, P.STREAM].includes(p.bit));
 
+/** Whether all bits of `bit` are set in the permissions. */
 export function has(perms: number | undefined, bit: number) {
   return ((perms ?? 0) & bit) === bit;
 }

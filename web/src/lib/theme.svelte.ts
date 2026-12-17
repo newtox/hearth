@@ -96,11 +96,13 @@ const WORDS: Record<string, Words> = {
   },
 };
 
+/** A word in the vocabulary of the current theme, e.g. Guild instead of Server in the parchment theme. */
 export function w(key: string) {
   const list = WORDS[key]?.[lang];
   return list ? list[VOCAB.indexOf(theme.id) + 1] : key;
 }
 
+/** Switches to the theme and remembers it, including the browser's theme color. */
 export function applyTheme(id: ThemeId) {
   const entry = THEMES.find((t) => t.id === id)!;
   theme.id = id;

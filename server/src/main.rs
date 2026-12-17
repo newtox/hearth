@@ -28,6 +28,8 @@ pub struct AppState {
     pub mailer: Option<Arc<mail::Mailer>>,
 }
 
+/// The CORS policy: the public URL, the desktop app's origins and `CORS_ORIGINS`.
+/// Allows everything if no public URL is set, e.g. in development.
 fn cors() -> CorsLayer {
     let public = env::var("PUBLIC_URL").unwrap_or_default();
     let public = public.trim_end_matches('/').to_string();
@@ -44,12 +46,15 @@ fn cors() -> CorsLayer {
         .max_age(Duration::from_secs(3600))
 }
 
+/// The web app's index.html with the public URL filled in.
 fn index_html(web_dir: &std::path::Path) -> String {
     let html = std::fs::read_to_string(web_dir.join("index.html")).unwrap_or_else(|_| "<!doctype html><title>Hearth</title>".into());
     let public = env::var("PUBLIC_URL").unwrap_or_default();
     html.replace("__PUBLIC_URL__", public.trim_end_matches('/'))
 }
 
+/// Starts the server: runs the migrations, ends calls left open by a crash and serves the API,
+/// gateway, uploads and web app. `hearth reset-link <user>` prints a password reset link instead.
 #[tokio::main]
 async fn main() {
     let _ = dotenvy::dotenv();

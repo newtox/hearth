@@ -4,6 +4,8 @@ use axum::{extract::{Multipart, Path, State}, Json};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+/// Uploads a custom emoji or sticker. Names are 2–32 characters of a–z, 0–9 and `_`, unique per kind.
+/// A guild has at most 100 emojis (1 MB each) and 50 stickers (2 MB each).
 pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>, multipart: Multipart) -> Result<Json<Emoji>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::MANAGE_EMOJIS)?;
     let form = read_form(multipart).await?;
@@ -48,6 +50,7 @@ pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gi
     Ok(Json(emoji))
 }
 
+/// Deletes a custom emoji or sticker and its file.
 pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((gid, eid)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::MANAGE_EMOJIS)?;
     let (name, file): (String, String) = sqlx::query_as("DELETE FROM emojis WHERE id = $1 AND guild_id = $2 RETURNING name, file").bind(eid).bind(gid).fetch_one(&st.db).await?;

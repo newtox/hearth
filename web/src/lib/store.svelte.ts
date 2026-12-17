@@ -9,6 +9,7 @@ import { notify } from './notify';
 export type Status = 'online' | 'idle' | 'dnd' | 'invisible';
 export type Presence = 'online' | 'idle' | 'dnd' | 'offline';
 
+/** The user's presence, also for older data that only has `online`. */
 export function presenceOf(u: User | null | undefined): Presence {
   return u?.presence ?? (u?.online ? 'online' : 'offline');
 }
@@ -215,12 +216,14 @@ let lastInput = Date.now();
 let idleSent = false;
 const IDLE_AFTER = 10 * 60 * 1000;
 
+/** Tells the server whether the user is away from the keyboard, only when it changes. */
 function sendIdle(idle: boolean) {
   if (!ws || ws.readyState !== WebSocket.OPEN || idleSent === idle) return;
   idleSent = idle;
   ws.send(JSON.stringify({ op: 'idle', idle }));
 }
 
+/** Notes user activity, which ends the away state. */
 function touched() {
   lastInput = Date.now();
   if (idleSent) sendIdle(false);
@@ -242,6 +245,7 @@ setInterval(() => {
   if (Date.now() - lastInput > IDLE_AFTER) sendIdle(true);
 }, 30000);
 
+/** Sets the user's status. Do not disturb also mutes message and ring sounds. */
 export async function setStatus(status: Status) {
   const me = await attempt(api<User>('PATCH', '/users/@me', { status }));
   if (me && app.me) {
@@ -254,12 +258,14 @@ let pingTimer: ReturnType<typeof setInterval> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let ringTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** Shows a short message at the bottom for four seconds. */
 export function toast(message: string) {
   app.toast = message;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (app.toast = ''), 4000);
 }
 
+/** Runs the request and shows its error as a toast instead of throwing. Resolves with undefined on error. */
 export async function attempt<T>(p: Promise<T>): Promise<T | undefined> {
   try {
     return await p;
@@ -269,10 +275,12 @@ export async function attempt<T>(p: Promise<T>): Promise<T | undefined> {
   }
 }
 
+/** The selected guild, or null in DMs. */
 export function guild() {
   return app.guilds.find((g) => g.id === app.guildId) ?? null;
 }
 
+/** The selected channel, DM or group chat, or null. */
 export function channel(): Channel | Dm | null {
   const g = guild();
   if (g) return g.channels.find((c) => c.id === app.channelId) ?? null;
@@ -292,35 +300,45 @@ export function isFriend(id: string) {
   return app.friends.friends.some((f) => f.id === id);
 }
 
+/** The title of a DM (the other user's name) or group chat (its name, else the members' names). */
 export function dmTitle(dm: Dm) {
   if (dm.kind === 'dm') return partner(dm).display_name;
   return dm.name || dm.recipients.filter((r) => r.id !== app.me?.id).map((r) => r.display_name).join(', ') || t('store_empty_group');
 }
 
+/** The other user in a DM. */
 export function partner(dm: Dm) {
   return dm.recipients.find((r) => r.id !== app.me?.id) ?? dm.recipients[0];
 }
 
+/** The user's name in the guild: nickname, else display name. */
 export function memberName(g: Guild | null, user: { id: string; display_name: string }) {
   return g?.members.find((m) => m.id === user.id)?.nickname || user.display_name;
 }
 
+/** The color of the member's highest colored role, or null. */
 export function memberColor(g: Guild | null, userId: string) {
   const m = g?.members.find((x) => x.id === userId);
   if (!g || !m) return null;
   return g.roles.find((r) => r.color && m.roles.includes(r.id))?.color ?? null;
 }
 
+/** The position of the user's highest role in the guild, Infinity for the owner. */
 export function topPosition(g: Guild, userId: string) {
   if (g.owner_id === userId) return Infinity;
   const m = g.members.find((x) => x.id === userId);
   return Math.max(0, ...g.roles.filter((r) => m?.roles.includes(r.id)).map((r) => r.position));
 }
 
+/** Whether the signed-in user has the permission guild-wide in the guild, by default the selected one. */
 export function can(bit: number, g: Guild | null = guild()) {
   return has(g?.permissions, bit);
 }
 
+/**
+ * Finds a custom emoji or sticker by name, first in the selected guild, then in all others
+ * unless `external` is false.
+ */
 export function findEmoji(name: string, kind: 'emoji' | 'sticker' = 'emoji', external = true) {
   const lower = name.toLowerCase();
   const own = guild()?.emojis.find((e) => e.kind === kind && e.name === lower);
@@ -332,19 +350,23 @@ export function findEmoji(name: string, kind: 'emoji' | 'sticker' = 'emoji', ext
   return null;
 }
 
+/** Whether the guild has unread messages in channels that aren't muted. */
 export function guildUnread(g: Guild) {
   if (app.notify[g.id]?.muted) return false;
   return g.channels.some((c) => app.unread[c.id] && !channelMuted(c.id));
 }
 
+/** Whether any DM that isn't muted has unread messages. */
 export function dmUnread() {
   return app.dms.some((d) => app.unread[d.id] && !app.notify[d.id]?.muted);
 }
 
+/** The notification settings for a guild, channel or DM, with defaults if none are stored. */
 export function notifyPref(id: string): NotifyPref {
   return app.notify[id] ?? { target_id: id, level: null, muted: false, suppress_everyone: false, suppress_roles: false };
 }
 
+/** Changes the notification settings at once and saves them. Rolls back if saving fails. */
 export async function setNotify(id: string, patch: Partial<NotifyPref>) {
   const next = { ...notifyPref(id), ...patch, target_id: id };
   const before = app.notify[id];
@@ -355,6 +377,7 @@ export async function setNotify(id: string, patch: Partial<NotifyPref>) {
   }
 }
 
+/** The guild and channel object for a channel ID, or null. */
 function owner(channelId: string) {
   for (const g of app.guilds) {
     const c = g.channels.find((x) => x.id === channelId);
@@ -363,6 +386,7 @@ function owner(channelId: string) {
   return null;
 }
 
+/** Whether the channel is muted itself, through its category or through its guild. */
 export function channelMuted(channelId: string) {
   if (app.notify[channelId]?.muted) return true;
   const hit = owner(channelId);
@@ -370,6 +394,10 @@ export function channelMuted(channelId: string) {
   return !!(hit.c.parent_id && app.notify[hit.c.parent_id]?.muted) || !!app.notify[hit.g.id]?.muted;
 }
 
+/**
+ * The notification level that applies to the channel: its own, else its category's,
+ * else its guild's, else mentions only. DMs notify for all messages.
+ */
 export function channelLevel(channelId: string): NotifyLevel {
   const own = app.notify[channelId]?.level;
   if (own) return own;
@@ -379,6 +407,7 @@ export function channelLevel(channelId: string): NotifyLevel {
   return cat ?? app.notify[hit.g.id]?.level ?? 'mentions';
 }
 
+/** The level the channel would get without its own setting, shown as the default in its menu. */
 export function inheritedLevel(channelId: string): NotifyLevel {
   const hit = owner(channelId);
   if (!hit) return 'mentions';
@@ -389,6 +418,10 @@ export function inheritedLevel(channelId: string): NotifyLevel {
   return app.notify[hit.g.id]?.level ?? 'mentions';
 }
 
+/**
+ * Finishes a sign-in: stores the token and connects.
+ * Returns the ticket instead if a second factor is needed, otherwise null.
+ */
 function signedIn(res: { token?: string; two_factor?: boolean; ticket?: string }) {
   if (res.two_factor && res.ticket) return res.ticket;
   setToken(res.token!);
@@ -397,23 +430,28 @@ function signedIn(res: { token?: string; two_factor?: boolean; ticket?: string }
   return null;
 }
 
+/** Signs in or registers. Resolves with a ticket if a second factor is needed, otherwise null. */
 export async function login(path: 'login' | 'register', body: Record<string, string>) {
   return signedIn(await api('POST', `/auth/${path}`, body));
 }
 
+/** Finishes signing in with the code for the ticket. */
 export async function loginSecondFactor(ticket: string, code: string) {
   return signedIn(await api('POST', '/auth/login/2fa', { ticket, code }));
 }
 
+/** Sets a new password from a reset link and signs in. */
 export async function resetPassword(token: string, password: string) {
   return signedIn(await api('POST', '/auth/reset', { token, password }));
 }
 
+/** Signs out on the server and here. */
 export async function logout() {
   await api('POST', '/auth/logout').catch(() => {});
   reset();
 }
 
+/** Forgets the token and closes the gateway. */
 function reset() {
   setToken(null);
   ws?.close();
@@ -421,6 +459,10 @@ function reset() {
   Object.assign(app, { authed: false, ready: false, connected: false, me: null, guilds: [], dms: [], guildId: null, channelId: null, messages: {}, more: {}, unread: {}, typing: {}, modal: null, profile: null });
 }
 
+/**
+ * Connects to the gateway and identifies. Reconnects with growing delays (up to 15 seconds)
+ * while signed in, and pings every 30 seconds so the connection stays open.
+ */
 export function connect() {
   if (!getToken() || (ws && ws.readyState <= WebSocket.OPEN)) return;
   const socket = new WebSocket(gatewayUrl());
@@ -440,6 +482,7 @@ export function connect() {
   pingTimer = setInterval(() => socket.readyState === WebSocket.OPEN && socket.send('{"op":"ping"}'), 30000);
 }
 
+/** Applies a user's changed profile everywhere they appear: members, DMs, friends and messages. */
 function patchUser(id: string, patch: Partial<User>) {
   if (app.me?.id === id) Object.assign(app.me, patch);
   for (const g of app.guilds) {
@@ -459,6 +502,7 @@ function patchUser(id: string, patch: Partial<User>) {
   }
 }
 
+/** Applies a gateway event to the store. */
 function handle(t: string, d: any) {
   switch (t) {
     case 'READY': {
@@ -593,6 +637,7 @@ function handle(t: string, d: any) {
   }
 }
 
+/** Removes a guild the user left or lost, and switches away if it was open. */
 function removeGuild(id: string) {
   app.guilds = app.guilds.filter((g) => g.id !== id);
   if (app.guildId === id) {
@@ -601,6 +646,7 @@ function removeGuild(id: string) {
   }
 }
 
+/** Adds or replaces a guild. Selects another channel if the open one is gone. */
 export function putGuild(g: Guild) {
   const i = app.guilds.findIndex((x) => x.id === g.id);
   if (i >= 0) app.guilds[i] = g;
@@ -611,6 +657,10 @@ export function putGuild(g: Guild) {
 const pendingParts = new Map<string, Set<string>>();
 const ALL_PARTS = ['guild', 'roles', 'channels', 'members', 'emojis'];
 
+/**
+ * Collects the parts of a guild to reload and reloads them shortly after,
+ * so several changes in a row cause one request.
+ */
 function queueRefresh(id: string, parts?: string[]) {
   const known = pendingParts.get(id);
   const next = known ?? new Set<string>();
@@ -619,6 +669,7 @@ function queueRefresh(id: string, parts?: string[]) {
   if (!known) setTimeout(() => refreshGuild(id), 120);
 }
 
+/** Reloads the queued parts of a guild. Removes it if it's gone. */
 async function refreshGuild(id: string) {
   const parts = app.guilds.some((x) => x.id === id) ? [...(pendingParts.get(id) ?? ALL_PARTS)] : ALL_PARTS;
   pendingParts.delete(id);
@@ -631,6 +682,10 @@ async function refreshGuild(id: string) {
   }
 }
 
+/**
+ * Opens a guild or DM and a channel. Without a channel, the guild's last open text channel
+ * or its first one is opened. Loads the messages if they aren't loaded yet.
+ */
 export function select(guildId: string | null, channelId?: string) {
   if (app.guildId && app.channelId) lastChannel[app.guildId] = app.channelId;
   app.guildId = guildId;
@@ -650,6 +705,7 @@ export function select(guildId: string | null, channelId?: string) {
   }
 }
 
+/** Loads the latest 50 messages, or with `older` the 50 before the oldest loaded one. */
 export async function loadMessages(channelId: string, older = false) {
   const existing = app.messages[channelId] ?? [];
   const before = older && existing.length ? `&before=${existing[0].id}` : '';
@@ -659,6 +715,7 @@ export async function loadMessages(channelId: string, older = false) {
   app.messages[channelId] = older ? [...page, ...(app.messages[channelId] ?? [])] : page;
 }
 
+/** Opens the DM with the user, creating it if needed, and switches to it unless `show` is false. */
 export async function openDm(userId: string, show = true) {
   const dm = await attempt(api<Dm>('POST', '/users/@me/channels', { user_id: userId }));
   if (!dm) return;
@@ -671,6 +728,10 @@ export async function openDm(userId: string, show = true) {
   return dm;
 }
 
+/**
+ * Whether the signed-in user may use the permission on the target: not on themselves or the owner,
+ * and only with a higher role.
+ */
 export function canModerate(g: Guild, targetId: string, bit: number) {
   if (!app.me || targetId === app.me.id || targetId === g.owner_id) return false;
   return has(g.permissions, bit) && topPosition(g, app.me.id) > topPosition(g, targetId);
@@ -691,6 +752,7 @@ setInterval(() => {
 
 if (getToken()) connect();
 
+/** Finds a user among the selected guild's members, then all guilds, DMs and the user themselves. */
 export function findPerson(test: (u: User) => boolean): User | null {
   const g = guild();
   return (
@@ -701,10 +763,12 @@ export function findPerson(test: (u: User) => boolean): User | null {
   );
 }
 
+/** Escapes the text for use in a regular expression. */
 function escapeRegex(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
 }
 
+/** Finds a role by ID in any guild. */
 export function findRole(id: string) {
   for (const g of app.guilds) {
     const r = g.roles.find((x) => x.id === id);
@@ -713,6 +777,10 @@ export function findRole(id: string) {
   return null;
 }
 
+/**
+ * Turns typed `@username` and `@role` mentions into IDs (`<@id>`, `<@&id>`) before sending.
+ * Longer names are replaced first, so @Max doesn't match inside @Maxi.
+ */
 export function encodeMentions(text: string, people: User[], roles: Role[] = []) {
   const sorted = [...people].sort((a, b) => b.username.length - a.username.length);
   let out = text;
@@ -727,6 +795,7 @@ export function encodeMentions(text: string, people: User[], roles: Role[] = [])
   return out;
 }
 
+/** Turns mention IDs back into `@username` and `@role`, e.g. for editing a message. */
 export function decodeMentions(text: string) {
   return text
     .replace(/<@([0-9a-f-]{36})>/gi, (all, id) => {
@@ -739,6 +808,7 @@ export function decodeMentions(text: string) {
     });
 }
 
+/** The message as plain text for notifications: mentions as display names, custom emojis as `:name:`. */
 export function plainText(text: string) {
   return text
     .replace(/<@([0-9a-f-]{36})>/gi, (all, id) => {
@@ -749,6 +819,10 @@ export function plainText(text: string) {
     .replace(/<:([a-z0-9_]{2,32}):[a-z0-9]+\.[a-z0-9]+>/gi, ':$1:');
 }
 
+/**
+ * Whether the message mentions the signed-in user: a reply to them, @everyone, one of their roles,
+ * or their name. With `forNotice`, the user's suppress settings for @everyone and roles apply.
+ */
 export function mentionsMe(m: Pick<Message, 'content' | 'reply' | 'mention_everyone' | 'mention_roles'>, g: Guild | null, forNotice = false) {
   const me = app.me;
   if (!me) return false;
@@ -763,6 +837,10 @@ export function mentionsMe(m: Pick<Message, 'content' | 'reply' | 'mention_every
   return new RegExp(`(^|[^\\w@])@${escapeRegex(me.username)}(?![\\w.-])`, 'i').test(m.content);
 }
 
+/**
+ * Shows a desktop notification for a new message, unless the channel's notification level,
+ * muting or do not disturb says otherwise.
+ */
 function desktopNotice(m: Message) {
   if (m.kind === 'call') return;
   if (app.me?.status === 'dnd') return;
@@ -781,6 +859,7 @@ function desktopNotice(m: Message) {
   notify(title, body, m.channel_id, () => jumpTo(g?.id ?? null, m.channel_id, m.id));
 }
 
+/** Opens the channel and scrolls to the message, loading older pages until it's found. */
 export async function jumpTo(guildId: string | null, channelId: string, messageId: string) {
   app.menu = null;
   if (app.channelId !== channelId || app.guildId !== guildId) select(guildId, channelId);
@@ -795,6 +874,7 @@ export async function jumpTo(guildId: string | null, channelId: string, messageI
   else toast(t('store_message_could_not_found'));
 }
 
+/** The users a search can filter by: the guild's members, or the DM's recipients. */
 export function searchPeople(): User[] {
   const g = guild();
   if (g) return g.members;
@@ -802,6 +882,10 @@ export function searchPeople(): User[] {
   return ch && (ch.kind === 'dm' || ch.kind === 'group') ? (ch as Dm).recipients : [];
 }
 
+/**
+ * Searches the selected guild or DM and shows the results in the side panel.
+ * With `more`, the next page is appended. Results of an older query are ignored.
+ */
 export async function runSearch(query: string, more = false) {
   const ch = channel();
   const g = guild();

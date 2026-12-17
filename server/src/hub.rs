@@ -22,6 +22,8 @@ pub struct Hub {
 }
 
 impl Hub {
+    /// Registers a new gateway connection of the user's session.
+    /// Returns its ID, the receiver for its events and whether it's the user's first connection.
     pub fn add(&self, user: Uuid, session: Uuid) -> (u64, mpsc::UnboundedReceiver<String>, bool) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -31,6 +33,8 @@ impl Hub {
         (id, rx, first)
     }
 
+    /// Tells the user's connections that their session ended, so the client signs out.
+    /// `keep` spares one session, e.g. the current one. `only` limits it to one session.
     pub fn end_sessions(&self, user: Uuid, keep: Option<Uuid>, only: Option<Uuid>) {
         let text = json!({ "t": "INVALID_SESSION" }).to_string();
         if let Some(entry) = self.conns.get(&user) {
@@ -42,6 +46,7 @@ impl Hub {
         }
     }
 
+    /// Removes a gateway connection. Returns whether it was the user's last one, i.e. they went offline.
     pub fn remove(&self, user: Uuid, id: u64) -> bool {
         if let Some(mut entry) = self.conns.get_mut(&user) {
             entry.retain(|c| c.0 != id);
@@ -57,6 +62,7 @@ impl Hub {
         self.conns.contains_key(user)
     }
 
+    /// The status others see: offline (also when invisible), dnd, idle (also when away from the keyboard) or online.
     pub fn presence(&self, user: &Uuid) -> &'static str {
         if !self.is_online(user) {
             return "offline";
@@ -70,14 +76,17 @@ impl Hub {
         }
     }
 
+    /// Whether others see the user as online in any form.
     pub fn visible(&self, user: &Uuid) -> bool {
         self.presence(user) != "offline"
     }
 
+    /// All users with at least one gateway connection, including invisible ones.
     pub fn online_ids(&self) -> Vec<Uuid> {
         self.conns.iter().map(|e| *e.key()).collect()
     }
 
+    /// Sends an event of type `t` with data `d` to every connection of the users.
     pub fn send(&self, users: &[Uuid], t: &str, d: impl Serialize) {
         let text = json!({ "t": t, "d": d }).to_string();
         for u in users {

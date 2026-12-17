@@ -37,6 +37,7 @@ export const voice = $state({
   names: {} as Record<string, string>,
 });
 
+/** Reads a saved setting, or the fallback if there's none or it can't be read. */
 function load<T>(key: string, fallback: T): T {
   try {
     const v = localStorage.getItem(key);
@@ -54,6 +55,7 @@ function save(key: string, value: unknown) {
 
 const clamp = (v: number, max: number) => Math.min(max, Math.max(0, Number.isFinite(v) ? v : 1));
 
+/** Sets each participant's voice and stream volume, multiplied by the output volume. */
 function applyVolumes() {
   if (!room || !lk) return;
   const out = voice.outputVolume;
@@ -63,12 +65,14 @@ function applyVolumes() {
   }
 }
 
+/** Sets the volume of a user's stream audio (0 to 1) and remembers it. */
 export function setStreamVolume(userId: string, value: number) {
   voice.streamVolume = { ...voice.streamVolume, [userId]: clamp(value, 1) };
   save('hearth_stream_volume', voice.streamVolume);
   applyVolumes();
 }
 
+/** Sets a user's voice volume (0 to 2) and remembers it. 1 is the default and isn't stored. */
 export function setUserVolume(userId: string, value: number) {
   const next = { ...voice.userVolume };
   if (clamp(value, 2) === 1) delete next[userId];
@@ -78,6 +82,7 @@ export function setUserVolume(userId: string, value: number) {
   applyVolumes();
 }
 
+/** Sets the overall volume (0 to 2) and remembers it. */
 export function setOutputVolume(value: number) {
   voice.outputVolume = clamp(value, 2);
   save('hearth_output_volume', voice.outputVolume);
@@ -86,6 +91,10 @@ export function setOutputVolume(value: number) {
 
 let micGain: GainNode | null = null;
 
+/**
+ * A LiveKit track processor that runs the microphone through a gain node,
+ * so the input volume can go above 100 %.
+ */
 function gainProcessor() {
   let parts: { source: MediaStreamAudioSourceNode; gain: GainNode } | null = null;
   const drop = () => {
@@ -122,16 +131,19 @@ function gainProcessor() {
   return proc;
 }
 
+/** The user's own microphone track, or null when not in a call. */
 function micTrack() {
   if (!room || !lk) return null;
   return room.localParticipant.getTrackPublication(lk.Track.Source.Microphone)?.track ?? null;
 }
 
+/** Adds the gain processor to the microphone, but only once the input volume isn't 100 %. */
 async function boostMic(track: any) {
   if (!track || micGain || voice.inputVolume === 1) return;
   await track.setProcessor(gainProcessor()).catch(() => {});
 }
 
+/** Sets the microphone volume (0 to 2) and remembers it. Fades to it smoothly while in a call. */
 export function setInputVolume(value: number) {
   voice.inputVolume = clamp(value, 2);
   save('hearth_input_volume', voice.inputVolume);
@@ -146,6 +158,10 @@ export interface AudioDevice {
   name: string;
 }
 
+/**
+ * The microphones and speakers to choose from, without the system's default entries and the virtual
+ * screen share device. `labeled` says whether the browser gave names, which it only does after microphone access.
+ */
 export async function listDevices() {
   const all = await navigator.mediaDevices?.enumerateDevices().catch(() => []) ?? [];
   const pick = (kind: MediaDeviceKind) =>
@@ -155,18 +171,21 @@ export async function listDevices() {
   return { inputs: pick('audioinput'), outputs: pick('audiooutput'), labeled: all.some((d) => d.kind === 'audioinput' && d.label) };
 }
 
+/** Asks for microphone access once, so the browser shows the devices' names. Resolves with whether it was allowed. */
 export async function allowDevices() {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
   stream?.getTracks().forEach((track) => track.stop());
   return !!stream;
 }
 
+/** Switches to the microphone and remembers it. Empty means the system's default. */
 export async function setInputDevice(id: string) {
   voice.inputDevice = id;
   save('hearth_input_device', id);
   if (room) await room.switchActiveDevice('audioinput', id || 'default', false).catch(() => toast(t('voice_device_switch_failed')));
 }
 
+/** Switches to the speaker and remembers it. Empty means the system's default. */
 export async function setOutputDevice(id: string) {
   voice.outputDevice = id;
   save('hearth_output_device', id);
@@ -188,6 +207,7 @@ let audio: AudioContext | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 const samples = new Float32Array(512);
 
+/** Starts measuring how loud the user's track is, to show who's speaking. */
 function meter(identity: string, track: MediaStreamTrack | undefined) {
   if (!track) return;
   if (meters.get(identity)?.track === track) return;
@@ -202,6 +222,7 @@ function meter(identity: string, track: MediaStreamTrack | undefined) {
   ticker ??= setInterval(listen, 50);
 }
 
+/** Stops measuring the user's track. */
 function unmeter(identity: string) {
   const m = meters.get(identity);
   if (!m) return;
@@ -210,6 +231,7 @@ function unmeter(identity: string) {
   loudAt.delete(identity);
 }
 
+/** Updates who's speaking: everyone louder than a threshold in the last 280 ms, unless muted. */
 function listen() {
   const now = performance.now();
   for (const [identity, m] of meters) {
@@ -222,6 +244,7 @@ function listen() {
   if (next.join() !== voice.speaking.join()) voice.speaking = next;
 }
 
+/** Stops all measuring and closes the audio context. */
 function stopMeters() {
   for (const identity of [...meters.keys()]) unmeter(identity);
   if (ticker) clearInterval(ticker);
@@ -230,10 +253,15 @@ function stopMeters() {
   audio = null;
 }
 
+/** Starts measuring the track if it's a microphone. */
 function meterMic(pub: any, identity: string) {
   if (pub?.source === lk?.Track.Source.Microphone) meter(identity, pub.track?.mediaStreamTrack);
 }
 
+/**
+ * Rebuilds the call's state from the LiveKit room: video tiles, streams, who's muted and the user's own state.
+ * Plays a sound when a stream starts or stops.
+ */
 function sync() {
   if (!room || !lk) return;
   const tiles: Tile[] = [];
@@ -268,14 +296,20 @@ function sync() {
   heal();
 }
 
+/** Whether the track belongs to a screen share, video or audio. */
 function isScreen(pub: any) {
   return pub.source === lk!.Track.Source.ScreenShare || pub.source === lk!.Track.Source.ScreenShareAudio;
 }
 
+/** Subscribes to the track unless it's a screen share. Those are only loaded when someone watches them. */
 function follow(pub: any) {
   if (!isScreen(pub)) pub.setSubscribed(true);
 }
 
+/**
+ * Stores who watches whose stream, from `[viewer, streamer]` pairs.
+ * Plays a sound when someone starts or stops watching the user's stream or one they watch. `quiet` skips that.
+ */
 function setWatchers(pairs: [string, string][], quiet = false) {
   const next: Record<string, string[]> = {};
   for (const [viewer, streamer] of pairs) (next[streamer] ??= []).push(viewer);
@@ -295,6 +329,10 @@ function setWatchers(pairs: [string, string][], quiet = false) {
 
 let healTimer: ReturnType<typeof setTimeout> | null = null;
 
+/**
+ * Asks the server again to watch streams the user wants to see but isn't listed as a viewer of,
+ * e.g. after a reconnect. At most every 1.5 seconds per stream.
+ */
 function heal() {
   const me = app.me?.id;
   if (!room || !me) return;
@@ -322,6 +360,7 @@ current.onRejoin = () => {
   for (const s of voice.streams) if (!s.local && wanted.has(s.userId)) api('POST', '/voice/watch', { user_id: s.userId, on: true }).catch(() => {});
 };
 
+/** Starts or stops watching the user's stream. */
 export async function watchStream(userId: string, on: boolean) {
   const p = room?.remoteParticipants.get(userId);
   if (!p) return;
@@ -332,6 +371,7 @@ export async function watchStream(userId: string, on: boolean) {
   sync();
 }
 
+/** Resets everything after leaving a call or losing the connection. */
 function cleanup() {
   if (current.voiceChannel) play('leave');
   current.voiceChannel = null;
@@ -347,6 +387,10 @@ function cleanup() {
   Object.assign(voice, { channelId: null, guildId: null, connecting: false, muted: true, sharing: false, speaking: [], silent: [], tiles: [], streams: [], watchers: {}, names: {} });
 }
 
+/**
+ * Joins the voice channel or DM call, leaving the current one first.
+ * Without WebRTC support, e.g. in some app views, offers to open the web app instead.
+ */
 export async function joinVoice(ch: { id: string; guild_id?: string | null }) {
   if (voice.connecting || voice.channelId === ch.id) return;
   if (!canCall) {
@@ -421,6 +465,7 @@ export async function joinVoice(ch: { id: string; guild_id?: string | null }) {
   voice.connecting = false;
 }
 
+/** Leaves the call. */
 export async function leaveVoice() {
   const r = room;
   cleanup();
@@ -428,6 +473,7 @@ export async function leaveVoice() {
   await api('DELETE', '/voice').catch(() => {});
 }
 
+/** Mutes or unmutes the microphone. */
 export async function toggleMute() {
   if (!room || !voice.canSpeak) return;
   await room.localParticipant.setMicrophoneEnabled(voice.muted).catch(() => toast(t('voice_no_access_microphone')));
@@ -438,6 +484,10 @@ export async function toggleMute() {
 const desktop = typeof window !== 'undefined' ? (window as any).hearthDesktop : null;
 let shareAudio: any = null;
 
+/**
+ * In the desktop app, shares the system's audio along with the screen through a virtual PipeWire device.
+ * Returns the translation key of the problem if it doesn't work, otherwise null.
+ */
 async function startDesktopAudio(): Promise<string | null> {
   if (!room || !lk || !desktop) return null;
   if (!(await desktop.audioShareAvailable().catch(() => false))) return 'voice_share_no_audio_pipewire';
@@ -461,6 +511,7 @@ async function startDesktopAudio(): Promise<string | null> {
   return 'voice_share_audio_failed';
 }
 
+/** The translation key that explains why the stream has no audio in this browser. */
 function noAudioHint() {
   const ua = navigator.userAgent;
   if (/Firefox\//.test(ua)) return 'voice_share_no_audio_firefox';
@@ -468,6 +519,7 @@ function noAudioHint() {
   return 'voice_share_no_audio';
 }
 
+/** Stops sharing the system's audio. */
 async function stopDesktopAudio() {
   const track = shareAudio;
   shareAudio = null;
@@ -478,6 +530,10 @@ async function stopDesktopAudio() {
   desktop?.audioShare(false).catch(() => {});
 }
 
+/**
+ * Starts or stops sharing the screen, with audio where the browser or the desktop app allows it.
+ * Shows a hint if the stream has no audio.
+ */
 export async function toggleShare() {
   if (!room || !voice.canStream) return;
   try {
@@ -507,6 +563,7 @@ export async function toggleShare() {
   api('POST', '/voice/stream', { on: voice.sharing }).catch(() => {});
 }
 
+/** The members currently in the voice channel. */
 export function voiceMembers(channelId: string) {
   const g = app.guilds.find((x) => x.channels.some((c) => c.id === channelId));
   if (!g) return [];

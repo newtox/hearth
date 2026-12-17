@@ -11,6 +11,8 @@ pub const MODERATOR: i16 = 1;
 pub const ADMIN: i16 = 2;
 const RULES: [(&str, i16); 5] = [("invite", MEMBER), ("edit", MODERATOR), ("kick", MODERATOR), ("delete", MODERATOR), ("pin", MODERATOR)];
 
+/// The group's rules with defaults filled in: which role is needed to invite, edit, kick,
+/// delete messages and pin. Values outside 0–2 are clamped.
 pub fn settings(raw: &Value) -> Value {
     let mut out = json!({});
     for (key, default) in RULES {
@@ -26,6 +28,7 @@ pub struct Group {
 }
 
 impl Group {
+    /// Whether the member's role is high enough for the rule.
     pub fn may(&self, rule: &str) -> bool {
         self.role as i64 >= self.rules[rule].as_i64().unwrap_or(2)
     }
@@ -35,10 +38,12 @@ impl Group {
     }
 }
 
+/// All members of the DM or group chat.
 pub async fn recipients(st: &AppState, cid: Uuid) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar("SELECT user_id FROM dm_recipients WHERE channel_id = $1").bind(cid).fetch_all(&st.db).await?)
 }
 
+/// The user's role and the rules of a group chat they're in. Fails for DMs and channels.
 pub async fn group(st: &AppState, uid: Uuid, cid: Uuid) -> Result<Group> {
     let a = access(st, uid, cid, 0).await?;
     if a.channel.kind != "group" {
@@ -54,11 +59,13 @@ pub async fn group(st: &AppState, uid: Uuid, cid: Uuid) -> Result<Group> {
     Ok(Group { role, owner, rules: settings(&raw) })
 }
 
+/// The member's role in the group, `NotFound` if they aren't in it.
 async fn role_of(st: &AppState, cid: Uuid, uid: Uuid) -> Result<i16> {
     let role: Option<i16> = sqlx::query_scalar("SELECT role FROM dm_recipients WHERE channel_id = $1 AND user_id = $2").bind(cid).bind(uid).fetch_optional(&st.db).await?;
     role.ok_or(AppError::NotFound)
 }
 
+/// Trims a group name and checks it's at most 60 characters. Empty is allowed.
 fn clean(name: &str) -> Result<String> {
     let name = name.trim();
     if name.chars().count() > 60 {
@@ -67,6 +74,7 @@ fn clean(name: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
+/// Sends the changed group to all its members and returns it.
 async fn updated(st: &AppState, cid: Uuid) -> Result<Value> {
     let dm = dm_json(st, cid).await?;
     st.hub.send(&recipients(st, cid).await?, "DM_UPDATE", &dm);
@@ -79,6 +87,7 @@ pub struct CreateBody {
     name: Option<String>,
 }
 
+/// Creates a group chat with friends, 2 to 10 members. The creator is owner and admin.
 pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<CreateBody>) -> Result<Json<Value>> {
     let mut others = b.user_ids;
     others.sort();
@@ -113,6 +122,7 @@ pub struct UpdateBody {
     settings: Option<Value>,
 }
 
+/// Changes the group's name, which needs the edit rule, or its rules, which needs admin.
 pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>, Json(b): Json<UpdateBody>) -> Result<Json<Value>> {
     let g = group(&st, uid, cid).await?;
     if let Some(name) = &b.name {
@@ -145,6 +155,7 @@ pub async fn clear_icon(State(st): State<AppState>, AuthUser(uid): AuthUser, Pat
     Ok(Json(updated(&st, cid).await?))
 }
 
+/// Adds a friend to the group, if the invite rule allows it and the group isn't full.
 pub async fn add(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, target)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     group(&st, uid, cid).await?.require("invite")?;
     let members = recipients(&st, cid).await?;
@@ -169,6 +180,8 @@ pub struct RoleBody {
     role: i16,
 }
 
+/// Changes a member's role. Admins only. The owner stays admin,
+/// and the group always keeps at least one admin.
 pub async fn set_role(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, target)): Path<(Uuid, Uuid)>, Json(b): Json<RoleBody>) -> Result<Json<Value>> {
     let g = group(&st, uid, cid).await?;
     if g.role < ADMIN || !(MEMBER..=ADMIN).contains(&b.role) {
@@ -190,6 +203,8 @@ pub async fn set_role(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(
     Ok(Json(updated(&st, cid).await?))
 }
 
+/// Removes a member, or leaves when it's the user themselves. Kicking needs a higher role.
+/// If the owner leaves, the highest member takes over. The last one leaving deletes the group and its files.
 pub async fn remove(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, target)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     let g = group(&st, uid, cid).await?;
     if target != uid {

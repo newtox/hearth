@@ -22,6 +22,10 @@ export const notifications = {
   },
 };
 
+/**
+ * Shows a desktop notification, if they're turned on. Clicking it focuses the app and runs `onclick`.
+ * The same `tag` replaces an older notification instead of stacking.
+ */
 export function notify(title: string, body: string, tag: string, onclick: () => void) {
   if (!notifications.enabled()) return;
   if (invoke) {

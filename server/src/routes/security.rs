@@ -22,6 +22,7 @@ pub struct SessionInfo {
     current: bool,
 }
 
+/// The user's sessions, the current one first, then by last activity.
 pub async fn list_sessions(State(st): State<AppState>, auth: AuthSession) -> Result<Json<Vec<SessionInfo>>> {
     let mut list: Vec<SessionInfo> = sqlx::query_as("SELECT id, created_at, last_seen, user_agent, client, ip FROM sessions WHERE user_id = $1 ORDER BY last_seen DESC")
         .bind(auth.user)
@@ -34,6 +35,7 @@ pub async fn list_sessions(State(st): State<AppState>, auth: AuthSession) -> Res
     Ok(Json(list))
 }
 
+/// Signs out another session of the user. The current one is ended by signing out.
 pub async fn end_session(State(st): State<AppState>, auth: AuthSession, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     if id == auth.session {
         return bad("Use sign out to end this session");
@@ -46,12 +48,14 @@ pub async fn end_session(State(st): State<AppState>, auth: AuthSession, Path(id)
     Ok(Json(json!({})))
 }
 
+/// Signs out all sessions of the user except the current one.
 pub async fn end_other_sessions(State(st): State<AppState>, auth: AuthSession) -> Result<Json<Value>> {
     sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2").bind(auth.user).bind(auth.session).execute(&st.db).await?;
     st.hub.end_sessions(auth.user, Some(auth.session), None);
     Ok(Json(json!({})))
 }
 
+/// Checks the user's password before a security change. At most 10 tries in 10 minutes.
 async fn require_password(st: &AppState, uid: Uuid, password: String) -> Result<()> {
     st.limits.check(format!("security:{uid}"), 10, Duration::from_secs(600))?;
     let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1").bind(uid).fetch_one(&st.db).await?;
@@ -61,6 +65,8 @@ async fn require_password(st: &AppState, uid: Uuid, password: String) -> Result<
     Ok(())
 }
 
+/// Replaces the user's recovery codes with ten new ones and returns them as `xxxxx-xxxxx`.
+/// Only their hashes are stored, so they're shown this one time.
 async fn new_recovery_codes(st: &AppState, uid: Uuid) -> Result<Vec<String>> {
     const CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
     sqlx::query("DELETE FROM recovery_codes WHERE user_id = $1").bind(uid).execute(&st.db).await?;
@@ -78,6 +84,8 @@ pub struct PasswordBody {
     password: String,
 }
 
+/// Starts setting up two-factor authentication: creates a secret and the link for the QR code.
+/// It only becomes active once a code is confirmed.
 pub async fn two_factor_setup(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<PasswordBody>) -> Result<Json<Value>> {
     require_password(&st, uid, b.password).await?;
     let (active, username): (bool, String) = sqlx::query_as("SELECT totp_secret IS NOT NULL, username FROM users WHERE id = $1").bind(uid).fetch_one(&st.db).await?;
@@ -99,6 +107,8 @@ pub struct CodeBody {
     code: String,
 }
 
+/// Turns two-factor authentication on after checking a code from the app.
+/// Returns the recovery codes and signs out all other sessions.
 pub async fn two_factor_enable(State(st): State<AppState>, auth: AuthSession, Json(b): Json<CodeBody>) -> Result<Json<Value>> {
     let uid = auth.user;
     st.limits.check(format!("security:{uid}"), 10, Duration::from_secs(600))?;
@@ -118,6 +128,7 @@ pub struct ConfirmBody {
     code: String,
 }
 
+/// Turns two-factor authentication off, after the password and a code. Deletes the recovery codes.
 pub async fn two_factor_disable(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<ConfirmBody>) -> Result<Json<Value>> {
     require_password(&st, uid, b.password).await?;
     if !check_second_factor(&st, uid, &b.code).await? {
@@ -128,6 +139,7 @@ pub async fn two_factor_disable(State(st): State<AppState>, AuthUser(uid): AuthU
     Ok(Json(json!({})))
 }
 
+/// Creates new recovery codes, after the password and a code. The old ones stop working.
 pub async fn recovery_codes(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<ConfirmBody>) -> Result<Json<Value>> {
     require_password(&st, uid, b.password).await?;
     if !check_second_factor(&st, uid, &b.code).await? {
@@ -136,6 +148,7 @@ pub async fn recovery_codes(State(st): State<AppState>, AuthUser(uid): AuthUser,
     Ok(Json(json!({ "codes": new_recovery_codes(&st, uid).await? })))
 }
 
+/// How many unused recovery codes the user has left.
 pub async fn recovery_count(State(st): State<AppState>, AuthUser(uid): AuthUser) -> Result<Json<Value>> {
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM recovery_codes WHERE user_id = $1").bind(uid).fetch_one(&st.db).await?;
     Ok(Json(json!({ "remaining": n })))

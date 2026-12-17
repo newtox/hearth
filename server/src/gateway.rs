@@ -5,10 +5,13 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 
+/// Upgrades the request to the gateway WebSocket. Messages from the client are limited to 16 KiB.
 pub async fn handler(ws: WebSocketUpgrade, State(st): State<AppState>) -> Response {
     ws.max_message_size(16 * 1024).on_upgrade(move |socket| run(socket, st))
 }
 
+/// The READY event with everything the client needs at start: the user, their guilds, DMs,
+/// friends and notification settings.
 async fn ready(st: &AppState, uid: Uuid) -> Result<Value> {
     let guild_ids: Vec<Uuid> = sqlx::query_scalar("SELECT guild_id FROM members WHERE user_id = $1 ORDER BY joined_at").bind(uid).fetch_all(&st.db).await?;
     let mut guilds = Vec::with_capacity(guild_ids.len());
@@ -26,6 +29,8 @@ async fn ready(st: &AppState, uid: Uuid) -> Result<Value> {
 }
 
 
+/// Waits up to 10 seconds for the client's identify message and checks its token.
+/// Returns the user and session, or `None` if it doesn't come or isn't valid.
 async fn identify(socket: &mut WebSocket, st: &AppState) -> Option<(Uuid, Uuid)> {
     let msg = tokio::time::timeout(Duration::from_secs(10), socket.next()).await.ok()??.ok()?;
     let Message::Text(text) = msg else { return None };
@@ -36,6 +41,9 @@ async fn identify(socket: &mut WebSocket, st: &AppState) -> Option<(Uuid, Uuid)>
     auth::session_from_token(&st.db, v["token"].as_str()?, None).await
 }
 
+/// Runs a gateway connection: identifies the user, sends READY, then forwards events to the client
+/// and handles idle and ping messages. The connection ends after 90 seconds without any message.
+/// When the user's last connection closes, they leave voice and go offline.
 async fn run(mut socket: WebSocket, st: AppState) {
     let Some((uid, session)) = identify(&mut socket, &st).await else {
         let _ = socket.send(Message::Text(json!({ "t": "INVALID_SESSION" }).to_string().into())).await;

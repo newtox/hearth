@@ -13,6 +13,7 @@ function reset() {
   start = null;
 }
 
+/** Whether a long press on the element should be left alone, e.g. in inputs, sortable lists or menus. */
 function skip(el: HTMLElement) {
   return !!el.closest('input, textarea, select, [contenteditable="true"], [data-sort-live], .menu');
 }

@@ -15,11 +15,14 @@ pub enum AppError {
     Internal(String),
 }
 
+/// Shorthand for a 400 error with the message shown to the user.
 pub fn bad<T>(msg: &str) -> Result<T> {
     Err(AppError::Bad(msg.to_string()))
 }
 
 impl IntoResponse for AppError {
+    /// Turns the error into a JSON response with a status code. Internal errors are logged
+    /// and only shown as "Internal error", so no details leak.
     fn into_response(self) -> Response {
         let (status, msg) = match self {
             AppError::Bad(m) => (StatusCode::BAD_REQUEST, m),
@@ -39,6 +42,7 @@ impl IntoResponse for AppError {
 }
 
 impl From<sqlx::Error> for AppError {
+    /// Maps database errors: no row becomes 404, a unique violation 409, anything else 500.
     fn from(e: sqlx::Error) -> Self {
         match &e {
             sqlx::Error::RowNotFound => AppError::NotFound,

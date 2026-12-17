@@ -45,6 +45,7 @@
   const shownIcon = $derived(iconDraft === 'remove' ? null : (iconDraft?.url ?? g.icon));
   const overviewDirty = $derived(name !== g.name || description !== g.description || iconDraft !== null);
 
+  /** Replaces the icon draft and frees the old preview URL. */
   function setIcon(next: typeof iconDraft) {
     if (iconDraft && iconDraft !== 'remove') URL.revokeObjectURL(iconDraft.url);
     iconDraft = next;
@@ -56,6 +57,7 @@
     setIcon(null);
   }
 
+  /** Saves the name, description and icon draft. Ignores clicks while it's already saving. */
   async function saveOverviewNow() {
     if (savingOverview) return;
     savingOverview = true;
@@ -99,6 +101,7 @@
   const role = $derived(g.roles.find((r) => r.id === roleId) ?? null);
   let draft = $state({ name: '', color: '#8888aa', colored: false, hoist: false, mentionable: false, permissions: 0 });
 
+  /** Whether the user may edit the role: it has to be below their highest role, unless they own the guild. */
   function editable(r: Role) {
     return owner || r.position < myTop;
   }
@@ -109,10 +112,12 @@
     if (role) pickRole(role);
   }
 
+  /** Opens the role for editing, after asking about unsaved changes to the current one. */
   async function chooseRole(r: Role) {
     if (r.id === roleId || (await leaveUnsaved())) pickRole(r);
   }
 
+  /** Opens the role for editing and fills the form with it. */
   function pickRole(r: Role) {
     roleId = r.id;
     draft = { name: r.name, color: r.color ?? '#8888aa', colored: !!r.color, hoist: r.hoist, mentionable: !!r.mentionable, permissions: r.permissions };
@@ -142,6 +147,7 @@
     }
   }
 
+  /** Saves a new role order, highest first. Shows it at once and rolls back if saving fails. */
   async function saveOrder(order: string[]) {
     const before = g.roles;
     const rest = g.roles.filter((x) => x.is_default);
@@ -149,6 +155,7 @@
     if (!(await attempt(api('PUT', `/guilds/${g.id}/roles`, order)))) g.roles = before;
   }
 
+  /** Moves the role one up or down, if the neighbor may be edited too. */
   function move(r: Role, dir: -1 | 1) {
     const order = g.roles.filter((x) => !x.is_default).map((x) => x.id);
     const i = order.indexOf(r.id);
@@ -159,12 +166,17 @@
     saveOrder(order);
   }
 
+  /**
+   * Where a dragged role would go: before or after the target, depending on the pointer's half.
+   * Null for itself, @everyone or roles the user can't edit.
+   */
   function rolePlace(dragId: string, targetId: string, ratio: number): Place | null {
     const target = g.roles.find((x) => x.id === targetId);
     if (dragId === targetId || !target || target.is_default || !editable(target)) return null;
     return ratio < 0.5 ? 'before' : 'after';
   }
 
+  /** Puts the dragged role before or after the target and saves the order. */
   function roleDrop(dragId: string, targetId: string, place: Place) {
     const order = g.roles.filter((x) => !x.is_default && x.id !== dragId).map((x) => x.id);
     const at = order.indexOf(targetId);
@@ -172,6 +184,7 @@
     saveOrder(order);
   }
 
+  /** Alt+Up and Alt+Down move the role, as a keyboard alternative to dragging. */
   function roleKey(e: KeyboardEvent, r: Role) {
     if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || r.is_default || !editable(r)) return;
     e.preventDefault();
@@ -223,6 +236,7 @@
     }
   }
 
+  /** Copies the invite link. Shows the link instead if the clipboard isn't available. */
   async function copy(code: string) {
     try {
       await navigator.clipboard.writeText(link(code));

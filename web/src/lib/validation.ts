@@ -4,6 +4,7 @@ type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
 const errors = new WeakMap<Field, HTMLElement>();
 
+/** The translated message for why the field is invalid. */
 function message(el: Field) {
   const v = el.validity;
   if (v.valueMissing) return t('validation_required');
@@ -15,6 +16,7 @@ function message(el: Field) {
   return t('validation_invalid');
 }
 
+/** Shows the field's error message below it instead of the browser's bubble. */
 function show(el: Field) {
   let out = errors.get(el);
   if (!out?.isConnected) {
@@ -32,6 +34,7 @@ function show(el: Field) {
   el.setAttribute('aria-invalid', 'true');
 }
 
+/** Removes the field's error message. */
 function clear(el: Field) {
   errors.get(el)?.remove();
   errors.delete(el);

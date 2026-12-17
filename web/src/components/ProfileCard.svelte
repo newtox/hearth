@@ -36,12 +36,14 @@
   let openBadge = $state<Badge | null>(null);
   const live = $derived(app.guilds.flatMap((x) => x.members).find((m) => m.id === userId)?.badges);
 
+  /** Gives the user the badge or takes it away, then reloads the profile. */
   async function toggleBadge(b: Badge) {
     const has = user?.badges?.some((x) => x.id === b.id);
     await attempt(api(has ? 'DELETE' : 'PUT', `/users/${userId}/badges/${b.id}`));
     user = (await attempt(api<User>('GET', `/users/${userId}`))) ?? user;
   }
 
+  /** Sets since when the user has the open badge. */
   async function setSince(day: string) {
     const id = openBadge?.id;
     if (!id) return;
@@ -52,6 +54,7 @@
 
   let note = $state('');
 
+  /** Saves the private note about the user if it changed. */
   async function saveNote() {
     if (!user || note.trim() === (user.note ?? '')) return;
     const res = await attempt(api<{ note: string }>('PUT', `/users/${userId}/note`, { note }));

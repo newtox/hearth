@@ -5,14 +5,17 @@ export const isElectron = 'hearthDesktop' in window;
 export const isApp = isTauri || isElectron;
 const client = !isApp ? 'web' : /android/i.test(navigator.userAgent) ? 'android' : 'desktop';
 
+/** The server's address without a trailing slash. Empty when the web app runs on the server itself. */
 export function base(): string {
   return (localStorage.getItem('hearth_server') ?? import.meta.env.VITE_SERVER_URL ?? '').replace(/\/+$/, '');
 }
 
+/** The shareable link for an invite code. */
 export function inviteUrl(code: string) {
   return `${base() || location.origin}/#/invite/${code}`;
 }
 
+/** Sets the server the app talks to, adding https:// if no scheme is given. Empty resets it. */
 export function setServer(url: string) {
   const clean = url.trim().replace(/\/+$/, '');
   if (clean) localStorage.setItem('hearth_server', /^https?:\/\//.test(clean) ? clean : `https://${clean}`);
@@ -25,22 +28,29 @@ export function getToken() {
   return token;
 }
 
+/** Stores the session token, or removes it when signing out. */
 export function setToken(t: string | null) {
   token = t;
   if (t) localStorage.setItem('hearth_token', t);
   else localStorage.removeItem('hearth_token');
 }
 
+/**
+ * The URL of an upload's thumbnail in the given size. Local blob URLs, e.g. of a preview,
+ * and files in subfolders are returned as they are.
+ */
 export function thumb(name: string | null | undefined, size: number) {
   if (name?.startsWith('blob:')) return name;
   return name ? (name.includes('/') ? asset(name) : `${base()}/thumbs/${size}/${name}`) : null;
 }
 
+/** The full URL of an upload. Local blob URLs are returned as they are. */
 export function asset(name: string | null | undefined) {
   if (name?.startsWith('blob:')) return name;
   return name ? `${base()}/uploads/${name}` : null;
 }
 
+/** The WebSocket URL of the gateway, on the configured server or this page's host. */
 export function gatewayUrl() {
   if (base()) return base().replace(/^http/, 'ws') + '/gateway';
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/gateway`;
@@ -54,6 +64,10 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Sends an API request with the token and client type. Errors come back as `ApiError` with
+ * the server's message translated, or status 0 if the server can't be reached.
+ */
 async function send(method: string, path: string, init: RequestInit) {
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -69,12 +83,17 @@ async function send(method: string, path: string, init: RequestInit) {
   return data;
 }
 
+/** Calls the API with an optional JSON body and returns the JSON answer. */
 export function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   return send(method, path, body === undefined ? {} : { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 }
 
 export const cropOf = new WeakMap<File, { rect: string; size: string }>();
 
+/**
+ * Uploads a file. If it was cropped in `cropImage`, the crop goes along,
+ * so the server can crop animated GIFs itself.
+ */
 export function upload<T = any>(path: string, file: File): Promise<T> {
   const form = new FormData();
   const crop = cropOf.get(file);

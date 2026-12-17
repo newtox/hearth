@@ -41,6 +41,7 @@
   let revealed = $state<string[]>([]);
   let pollOpen = $state(false);
 
+  /** The color of the author's name: their group role's color in group chats, else their role color. */
   function nameColor(userId: string) {
     if (direct?.kind === 'group') return GROUP_ROLES[groupRole(direct, userId)].color;
     return memberColor(g, userId);
@@ -98,6 +99,7 @@
   const shortDate = new Intl.DateTimeFormat(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' });
   const full = new Intl.DateTimeFormat(locale(), { dateStyle: 'full', timeStyle: 'short' });
 
+  /** The message's time as today/yesterday at HH:MM, or with the date for older ones. */
   function stamp(iso: string) {
     const d = new Date(iso);
     const start = new Date();
@@ -112,6 +114,7 @@
     return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
   }
 
+  /** Turns typed `:name:` into custom emoji codes before sending. */
   function encode(text: string) {
     return text.replace(/(^|[^<\w]):([a-z0-9_]{2,32}):/gi, (all, pre, name) => {
       const e = findEmoji(name, 'emoji', external);
@@ -119,6 +122,7 @@
     });
   }
 
+  /** Uploads the files as attachments for the next message, at most 10 and 25 MB each. */
   async function attach(files: FileList | File[] | null | undefined) {
     if (!ch || !files) return;
     for (const f of [...files].slice(0, 10 - pending.length)) {
@@ -141,11 +145,16 @@
     }
   }
 
+  /** Adds the reaction, or removes it if the user already reacted with it. */
   function react(m: Message, emoji: string) {
     const mine = m.reactions.find((r) => r.emoji === emoji)?.users.includes(app.me!.id) ?? false;
     attempt(api('POST', `/channels/${m.channel_id}/messages/${m.id}/reactions`, { emoji, on: !mine }));
   }
 
+  /**
+   * Uses the emoji chosen in the picker: as a reaction if it was opened on a message,
+   * sends a sticker right away, otherwise inserts the emoji into the draft.
+   */
   function pick(value: string, kind: 'unicode' | 'custom' | 'sticker', emoji?: Emoji) {
     const target = picker?.message;
     picker = null;
@@ -157,10 +166,15 @@
     }
   }
 
+  /**
+   * Whether the message follows the previous one without its own header:
+   * same author, within 5 minutes, same day, and neither is a reply or call.
+   */
   function grouped(m: Message, prev: Message | undefined) {
     return !!prev && !m.reply_to && m.kind !== 'call' && prev.kind !== 'call' && prev.author.id === m.author.id && Date.parse(m.created_at) - Date.parse(prev.created_at) < 5 * 60000 && !newDay(m, prev);
   }
 
+  /** How long the call lasted, as text. */
   function callLength(m: Message) {
     const secs = Math.max(0, (Date.parse(m.call?.ended_at ?? m.created_at) - Date.parse(m.created_at)) / 1000);
     if (secs < 60) return t('chat_call_seconds');
@@ -190,10 +204,12 @@
     if (stick && count >= 0) tick().then(() => list && (list.scrollTop = list.scrollHeight));
   });
 
+  /** Keeps the list stuck to the bottom for new messages while the user is near it. */
   function onscroll() {
     if (list) stick = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
   }
 
+  /** Loads older messages and keeps the scroll position where it was. */
   async function older() {
     if (!ch || !list) return;
     const before = list.scrollHeight;
@@ -225,6 +241,7 @@
   type Suggestion = { key: string; value: string; label: string; hint: string; user?: User; color?: string | null };
   let suggest = $state<{ start: number; end: number; items: Suggestion[]; index: number } | null>(null);
 
+  /** Suggests @everyone, @here, roles and people for the `@` being typed at the cursor, at most 8. */
   function findSuggestions() {
     if (!input) return (suggest = null);
     const caret = input.selectionStart ?? draft.length;
@@ -251,6 +268,7 @@
     suggest = items.length ? { start, end: caret, items: items.slice(0, 8), index: 0 } : null;
   }
 
+  /** Inserts the chosen mention and puts the cursor after it. */
   function pickSuggestion(item: Suggestion) {
     if (!suggest || !input) return;
     const text = `@${item.value} `;
@@ -263,6 +281,7 @@
     });
   }
 
+  /** Enter sends, Shift+Enter adds a line. While suggestions are open, the arrows, Enter, Tab and Escape control them. */
   function keydown(e: KeyboardEvent) {
     if (suggest) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -289,6 +308,7 @@
     if (e.key === 'Escape' && replying) replying = null;
   }
 
+  /** Grows the input with its text up to 180 px, then it scrolls. */
   function resize() {
     if (!input) return;
     input.style.height = 'auto';
@@ -296,6 +316,7 @@
     input.style.overflowY = input.scrollHeight > 180 ? 'auto' : 'hidden';
   }
 
+  /** Svelte action for the edit box: grows with its text up to half the window and focuses it with the cursor at the end. */
   function grow(node: HTMLTextAreaElement) {
     const fit = () => {
       const max = Math.round(innerHeight * 0.5);
@@ -310,6 +331,7 @@
     return { destroy: () => node.removeEventListener('input', fit) };
   }
 
+  /** Resizes, updates suggestions and tells the others the user is typing, at most every 4 seconds. */
   function oninput() {
     resize();
     findSuggestions();
@@ -324,12 +346,14 @@
     editText = decodeMentions(m.content);
   }
 
+  /** Saves the edited message if it changed. */
   async function saveEdit(m: Message) {
     const content = encodeMentions(encode(editText.trim()), searchPeople(), g?.roles ?? []);
     if (content && content !== m.content) await attempt(api('PATCH', `/channels/${m.channel_id}/messages/${m.id}`, { content }));
     editing = null;
   }
 
+  /** Enter saves the edit, Escape cancels it. */
   function editKey(e: KeyboardEvent, m: Message) {
     if (e.key === 'Escape') editing = null;
     if (e.key === 'Enter' && !e.shiftKey) {

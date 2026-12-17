@@ -2,6 +2,7 @@ import { api } from './api';
 import { t } from './i18n.svelte';
 import { app, toast } from './store.svelte';
 
+/** Confirms the email address if the page was opened from the confirmation link. */
 async function check() {
   const token = location.hash.match(/^#\/verify\/([0-9a-f]{64})/)?.[1];
   if (!token) return;
@@ -15,6 +16,7 @@ async function check() {
   }
 }
 
+/** Sends the confirmation mail again. */
 export async function resendVerification(lang: string) {
   try {
     await api('POST', '/users/@me/verify', { lang });

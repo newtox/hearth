@@ -10,10 +10,14 @@ pub struct Access {
     pub perms: i64,
 }
 
+/// The permission overwrites of the channel.
 async fn overwrites(st: &AppState, cid: Uuid) -> Result<Vec<Overwrite>> {
     Ok(sqlx::query_as("SELECT channel_id, target_id, kind, allow, deny FROM overwrites WHERE channel_id = $1").bind(cid).fetch_all(&st.db).await?)
 }
 
+/// The channel and the user's permissions in it, if they have all of `need`.
+/// In DMs and groups members get the fixed DM permissions. A channel the user can't see is `NotFound`,
+/// missing other permissions are `Forbidden`.
 pub async fn access(st: &AppState, uid: Uuid, cid: Uuid, need: i64) -> Result<Access> {
     let channel: Channel = sqlx::query_as(&format!("SELECT {CHANNEL_COLS} FROM channels WHERE id = $1")).bind(cid).fetch_one(&st.db).await?;
     let p = match channel.guild_id {
@@ -40,6 +44,7 @@ pub async fn access(st: &AppState, uid: Uuid, cid: Uuid, need: i64) -> Result<Ac
     Ok(Access { channel, perms: p })
 }
 
+/// The online users who can see the channel, who receive its live events. For DMs all recipients.
 pub async fn viewers(st: &AppState, channel: &Channel) -> Result<Vec<Uuid>> {
     let Some(gid) = channel.guild_id else {
         return Ok(sqlx::query_scalar("SELECT user_id FROM dm_recipients WHERE channel_id = $1").bind(channel.id).fetch_all(&st.db).await?);
@@ -62,6 +67,7 @@ pub async fn viewers(st: &AppState, channel: &Channel) -> Result<Vec<Uuid>> {
     Ok(out)
 }
 
+/// Tells a missing `parent_id` apart from `null`: missing keeps the category, `null` removes it.
 fn double<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<Uuid>>, D::Error> {
     Option::<Uuid>::deserialize(d).map(Some)
 }
@@ -76,6 +82,7 @@ pub struct ChannelBody {
     position: Option<i32>,
 }
 
+/// Checks that the parent is a category of this guild. Categories can't be nested.
 async fn check_parent(st: &AppState, gid: Uuid, parent: Option<Uuid>, kind: &str) -> Result<()> {
     let Some(p) = parent else { return Ok(()) };
     if kind == "category" {
@@ -89,6 +96,7 @@ async fn check_parent(st: &AppState, gid: Uuid, parent: Option<Uuid>, kind: &str
     if ok { Ok(()) } else { bad("Unknown category") }
 }
 
+/// Creates a text channel, voice channel or category at the end. At most 200 channels per guild.
 pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>, Json(b): Json<ChannelBody>) -> Result<Json<Channel>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::MANAGE_CHANNELS)?;
     let kind = b.kind.as_deref().unwrap_or("text");
@@ -119,6 +127,7 @@ pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gi
     Ok(Json(channel))
 }
 
+/// The guild channel, its guild and the member's context, if they may manage channels.
 async fn guild_channel(st: &AppState, uid: Uuid, cid: Uuid) -> Result<(Channel, Uuid, perms::Ctx)> {
     let a = access(st, uid, cid, perms::MANAGE_CHANNELS).await?;
     let gid = a.channel.guild_id.ok_or(AppError::Forbidden)?;
@@ -126,6 +135,7 @@ async fn guild_channel(st: &AppState, uid: Uuid, cid: Uuid) -> Result<(Channel, 
     Ok((a.channel, gid, ctx))
 }
 
+/// Changes a channel's name, topic or category.
 pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>, Json(b): Json<ChannelBody>) -> Result<Json<Channel>> {
     let (ch, gid, _) = guild_channel(&st, uid, cid).await?;
     let name = match &b.name { Some(n) => clean_name(n, 60, "Name")?, None => ch.name.clone() };
@@ -156,6 +166,8 @@ pub struct Placement {
     parent_id: Option<Uuid>,
 }
 
+/// Sets the order and categories of the channels. Channels missing from the list keep
+/// their category and go to the end.
 pub async fn reorder(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>, Json(order): Json<Vec<Placement>>) -> Result<Json<Value>> {
     perms::ctx(&st.db, gid, uid).await?.require(perms::MANAGE_CHANNELS)?;
     let current: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as("SELECT id, kind, parent_id FROM channels WHERE guild_id = $1 ORDER BY position, id").bind(gid).fetch_all(&st.db).await?;
@@ -192,6 +204,7 @@ pub async fn reorder(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(g
     Ok(Json(json!({})))
 }
 
+/// Deletes a channel with its messages and files and disconnects everyone in it.
 pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>) -> Result<Json<Value>> {
     let (ch, gid, _) = guild_channel(&st, uid, cid).await?;
     let files: Vec<String> = sqlx::query_scalar("SELECT file FROM attachments WHERE channel_id = $1").bind(cid).fetch_all(&st.db).await?;
@@ -207,10 +220,13 @@ pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(ci
 
 type Rule = (Uuid, String, i64, i64);
 
+/// The overwrites of a channel in a fixed order, to compare them between channels.
 async fn rules_of(st: &AppState, cid: Uuid) -> Result<Vec<Rule>> {
     Ok(sqlx::query_as("SELECT target_id, kind, allow, deny FROM overwrites WHERE channel_id = $1 ORDER BY target_id").bind(cid).fetch_all(&st.db).await?)
 }
 
+/// The channels of a category whose overwrites match the category's, so changes to the category
+/// are applied to them too. Empty for anything but categories.
 async fn synced_children(st: &AppState, ch: &Channel) -> Result<Vec<Uuid>> {
     if ch.kind != "category" {
         return Ok(vec![]);
@@ -226,6 +242,7 @@ async fn synced_children(st: &AppState, ch: &Channel) -> Result<Vec<Uuid>> {
     Ok(out)
 }
 
+/// Copies the category's overwrites to the channel. Only permissions the member has may change.
 pub async fn sync(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>) -> Result<Json<Value>> {
     let (ch, gid, ctx) = guild_channel(&st, uid, cid).await?;
     ctx.require(perms::MANAGE_ROLES)?;
@@ -258,6 +275,8 @@ pub struct OverwriteBody {
     deny: i64,
 }
 
+/// Sets the overwrite for a role or member. Only permissions the member has may change.
+/// Channels synced with the category follow along.
 pub async fn put_overwrite(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, target)): Path<(Uuid, Uuid)>, Json(b): Json<OverwriteBody>) -> Result<Json<Value>> {
     let (ch, gid, ctx) = guild_channel(&st, uid, cid).await?;
     ctx.require(perms::MANAGE_ROLES)?;
@@ -300,6 +319,7 @@ pub async fn put_overwrite(State(st): State<AppState>, AuthUser(uid): AuthUser, 
     Ok(Json(json!({})))
 }
 
+/// Removes the overwrite for a role or member, also from synced channels.
 pub async fn delete_overwrite(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((cid, target)): Path<(Uuid, Uuid)>) -> Result<Json<Value>> {
     let (ch, gid, ctx) = guild_channel(&st, uid, cid).await?;
     ctx.require(perms::MANAGE_ROLES)?;
@@ -321,6 +341,7 @@ pub async fn delete_overwrite(State(st): State<AppState>, AuthUser(uid): AuthUse
     Ok(Json(json!({})))
 }
 
+/// The text channels of the guild the user can see, as (ID, name), e.g. for search.
 pub async fn visible(st: &AppState, uid: Uuid, gid: Uuid) -> Result<Vec<(Uuid, String)>> {
     let ctx = perms::ctx(&st.db, gid, uid).await?;
     let channels: Vec<Channel> = sqlx::query_as(&format!("SELECT {CHANNEL_COLS} FROM channels WHERE guild_id = $1 AND kind = 'text'")).bind(gid).fetch_all(&st.db).await?;

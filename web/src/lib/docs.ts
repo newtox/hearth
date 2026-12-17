@@ -11,6 +11,7 @@ const PAGES = {
   guide: ['guide', 'anleitung'],
 } as const;
 
+/** The link to a documentation page on GitHub, in German or English. */
 export function docs(page: keyof typeof PAGES) {
   const [en, de] = PAGES[page];
   return lang === 'de' ? `${REPO}/blob/main/docs/de/${de}.md` : `${REPO}/blob/main/docs/en/${en}.md`;

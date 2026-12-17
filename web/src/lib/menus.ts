@@ -16,6 +16,7 @@ const LEVELS: { id: NotifyLevel; name: string }[] = [
   { id: 'none', name: 'notify_none' },
 ];
 
+/** The menu entries for muting and the notification level of a guild, category, channel or DM. */
 export function notifyItems(id: string, kind: 'guild' | 'channel' | 'category' | 'dm'): Entry[] {
   const pref = () => notifyPref(id);
   const mute: MenuItem = {
@@ -37,6 +38,7 @@ export function notifyItems(id: string, kind: 'guild' | 'channel' | 'category' |
   return [mute, { label: t('notify_settings'), icon: 'bell', items: levels }];
 }
 
+/** Removes hidden entries, and separators at the start, the end and next to each other. */
 function tidy(items: Entry[]): MenuItem[] {
   const out: MenuItem[] = [];
   for (const it of items) {
@@ -48,6 +50,7 @@ function tidy(items: Entry[]): MenuItem[] {
   return out;
 }
 
+/** Opens a context menu at the pointer. Nothing happens if no entry is left. */
 export function openMenu(e: MouseEvent, items: Entry[]) {
   const list = tidy(items);
   if (!list.length) return;
@@ -56,6 +59,7 @@ export function openMenu(e: MouseEvent, items: Entry[]) {
   app.menu = { x: e.clientX, y: e.clientY, items: list };
 }
 
+/** Opens a menu below the element, e.g. for a button. */
 export function openBelow(el: HTMLElement, items: Entry[]) {
   const list = tidy(items);
   if (!list.length) return;
@@ -63,6 +67,7 @@ export function openBelow(el: HTMLElement, items: Entry[]) {
   app.menu = { x: r.left + 8, y: r.bottom + 4, items: list };
 }
 
+/** The context menu for a user, with moderation entries if `g` is given and the user may use them. */
 export function memberMenu(userId: string, g: Guild | null): Entry[] {
   const me = app.me!.id;
   const m = g?.members.find((x) => x.id === userId);
@@ -102,10 +107,12 @@ export function memberMenu(userId: string, g: Guild | null): Entry[] {
   ];
 }
 
+/** Finds the user among friends and DM recipients. */
 function personOf(userId: string) {
   return app.friends.friends.find((u) => u.id === userId) ?? app.dms.flatMap((d) => d.recipients).find((u) => u.id === userId) ?? null;
 }
 
+/** Calls the user, in the given DM or a newly opened one. */
 async function call(userId: string, dm?: Dm) {
   const d = dm ?? (await openDm(userId));
   if (!d) return;
@@ -113,6 +120,7 @@ async function call(userId: string, dm?: Dm) {
   joinVoice(d);
 }
 
+/** Asks for the user's private note and saves it. */
 async function editNote(userId: string) {
   const current = (await attempt(api<{ note?: string }>('GET', `/users/${userId}`)))?.note ?? '';
   const next = await askText({ title: t('menu_edit_note'), text: t('menu_note_only_you'), input: { value: current, label: t('menu_note'), placeholder: t('menu_note_placeholder') }, confirm: t('common_save') });
@@ -120,6 +128,7 @@ async function editNote(userId: string) {
   if ((await attempt(api('PUT', `/users/${userId}/note`, { note: next }))) !== undefined) toast(t('menu_note_saved'));
 }
 
+/** Creates a single-use invite for the guild, valid for 7 days, and sends it to the user by DM. */
 async function inviteTo(g: Guild, userId: string) {
   const inv = await attempt(api<{ code: string }>('POST', `/guilds/${g.id}/invites`, { expires_in_hours: 168, max_uses: 1 }));
   if (!inv) return;
@@ -143,10 +152,12 @@ async function addFriend(userId: string) {
   if (u && (await attempt(api('POST', '/friends', { username: u.username })))) toast(t('friends_pane_request_sent_name', { name: u.display_name }));
 }
 
+/** Hides the DM from the list. It comes back with the next message. */
 async function closeDm(dm: Dm) {
   await attempt(api('POST', `/channels/${dm.id}/close`));
 }
 
+/** The context menu for a user outside a guild, e.g. in the friends list or a DM. */
 export function friendMenu(userId: string, dm?: Dm): Entry[] {
   const guilds = app.guilds.filter((g) => can(P.CREATE_INVITE, g) && !g.members.some((m) => m.id === userId));
   const friend = isFriend(userId);
@@ -184,6 +195,7 @@ export function groupMenu(dm: Dm): Entry[] {
   ];
 }
 
+/** Creates an invite valid for 7 days and copies its link. */
 async function invite(g: Guild) {
   const inv = await attempt(api<{ code: string }>('POST', `/guilds/${g.id}/invites`, { expires_in_hours: 168, max_uses: 0 }));
   if (!inv) return;
@@ -191,6 +203,7 @@ async function invite(g: Guild) {
   toast(t('menu_invite_link_copied_valid_7'));
 }
 
+/** Asks for confirmation and leaves the guild. */
 async function leave(g: Guild) {
   if ((await ask({ title: t('common_leave_name', { name: g.name }), text: t('common_only_rejoin_new_invite'), confirm: t('common_leave'), danger: true }))) await attempt(api('DELETE', `/guilds/${g.id}/members/${app.me!.id}`));
 }

@@ -19,6 +19,8 @@ pub struct AccountBody {
     lang: Option<String>,
 }
 
+/// Changes username, email or password, after checking the current password.
+/// A new email has to be confirmed again. A new password signs out all other sessions.
 pub async fn update(State(st): State<AppState>, auth: AuthSession, Json(b): Json<AccountBody>) -> Result<Json<Value>> {
     let uid = auth.user;
     st.limits.check(format!("account:{uid}"), 10, Duration::from_secs(600))?;
@@ -64,14 +66,20 @@ pub async fn update(State(st): State<AppState>, auth: AuthSession, Json(b): Json
     Ok(Json(super::users::me_json(&st, uid).await?))
 }
 
+/// Which optional features this server has set up: password reset, voice, email verification
+/// and badge translation.
 pub async fn config(State(st): State<AppState>) -> Json<Value> {
     Json(json!({ "password_reset": st.mailer.is_some(), "voice": st.livekit.is_some(), "email_verification": verification_required(&st), "translate": super::badges::translation_available() }))
 }
 
+/// Whether new email addresses have to be confirmed: needs a mail server,
+/// and `EMAIL_VERIFICATION` not set to off.
 pub fn verification_required(st: &AppState) -> bool {
     st.mailer.is_some() && !matches!(std::env::var("EMAIL_VERIFICATION").unwrap_or_default().to_lowercase().as_str(), "off" | "false" | "0" | "no")
 }
 
+/// Fails until the user has confirmed their email address, if that's required.
+/// Unconfirmed users can't create or join servers or add friends.
 pub async fn require_verified(st: &AppState, uid: Uuid) -> Result<()> {
     if !verification_required(st) {
         return Ok(());
@@ -84,6 +92,7 @@ pub async fn require_verified(st: &AppState, uid: Uuid) -> Result<()> {
     }
 }
 
+/// The subject and text of the confirmation mail in the user's language (de, da or en).
 fn verify_mail(lang: &str, name: &str, link: &str) -> (&'static str, String) {
     match lang {
         "de" => (
@@ -101,6 +110,8 @@ fn verify_mail(lang: &str, name: &str, link: &str) -> (&'static str, String) {
     }
 }
 
+/// Sends a link to confirm the user's email address, valid for 24 hours.
+/// Does nothing without a mail server or if the address is already confirmed.
 pub async fn send_verification(st: &AppState, uid: Uuid, lang: &str) -> Result<()> {
     let Some(mailer) = st.mailer.clone() else { return Ok(()) };
     let (email, name, verified): (String, String, bool) = sqlx::query_as("SELECT email, display_name, email_verified FROM users WHERE id = $1").bind(uid).fetch_one(&st.db).await?;
@@ -129,6 +140,7 @@ pub struct ResendBody {
     lang: Option<String>,
 }
 
+/// Sends the confirmation mail again, at most three times an hour.
 pub async fn resend(State(st): State<AppState>, AuthUser(uid): AuthUser, Json(b): Json<ResendBody>) -> Result<Json<Value>> {
     if st.mailer.is_none() {
         return Err(AppError::Unavailable("Password reset by email is not set up on this server".into()));
@@ -143,6 +155,7 @@ pub struct VerifyBody {
     token: String,
 }
 
+/// Confirms the email address with the link's token. Only works if the address hasn't changed since.
 pub async fn verify(State(st): State<AppState>, ClientIp(ip): ClientIp, Json(b): Json<VerifyBody>) -> Result<Json<Value>> {
     st.limits.check(format!("verifylink:{ip}"), 20, Duration::from_secs(3600))?;
     let row: Option<(Uuid, String)> = sqlx::query_as("DELETE FROM email_verifications WHERE token_hash = $1 AND expires_at > now() RETURNING user_id, email")
@@ -158,6 +171,8 @@ pub async fn verify(State(st): State<AppState>, ClientIp(ip): ClientIp, Json(b):
     Ok(Json(json!({})))
 }
 
+/// Creates a password reset link valid for 24 hours, for the `reset-link` command.
+/// `None` if there's no such user.
 pub async fn reset_link(db: &sqlx::PgPool, login: &str) -> Result<Option<String>> {
     let login = login.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let uid: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE lower(username) = $1 OR email = $1").bind(&login).fetch_optional(db).await?;
@@ -175,6 +190,7 @@ pub struct ForgotBody {
     lang: Option<String>,
 }
 
+/// The subject and text of the password reset mail in the user's language (de, da or en).
 fn reset_mail(lang: &str, name: &str, link: &str) -> (&'static str, String) {
     match lang {
         "de" => (
@@ -192,6 +208,8 @@ fn reset_mail(lang: &str, name: &str, link: &str) -> (&'static str, String) {
     }
 }
 
+/// Mails a password reset link valid for an hour. Answers the same whether the user exists or not,
+/// so it can't be used to find accounts.
 pub async fn forgot(State(st): State<AppState>, ClientIp(ip): ClientIp, Json(b): Json<ForgotBody>) -> Result<Json<Value>> {
     let Some(mailer) = st.mailer.clone() else {
         return Err(AppError::Unavailable("Password reset by email is not set up on this server".into()));
@@ -223,6 +241,7 @@ pub struct ResetBody {
     password: String,
 }
 
+/// Sets a new password with a reset token, signs out all sessions and signs in here.
 pub async fn reset(State(st): State<AppState>, device: Device, Json(b): Json<ResetBody>) -> Result<Json<Value>> {
     let ip = device.ip.clone();
     st.limits.check(format!("reset:{ip}"), 10, Duration::from_secs(3600))?;

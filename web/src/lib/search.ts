@@ -30,23 +30,28 @@ const slot = lang === 'en' ? 0 : lang === 'de' ? 1 : 2;
 
 export const HAS_KINDS = Object.keys(HAS) as HasKind[];
 
+/** The filter's keyword in the current language, e.g. `from` or `von`. */
 export function keyword(key: FilterKey) {
   return KEYS[key][slot];
 }
 
+/** The word for a has: filter value in the current language, e.g. `image` or `bild`. */
 export function hasWord(kind: HasKind) {
   return HAS[kind][slot];
 }
 
+/** The word for yes in pinned: filters in the current language. */
 export function yesWord() {
   return lang === 'en' ? 'true' : 'ja';
 }
 
+/** The filter a keyword stands for, in any language. */
 function findKey(word: string): FilterKey | null {
   const w = word.toLowerCase();
   return (Object.keys(KEYS) as FilterKey[]).find((k) => KEYS[k].includes(w)) ?? null;
 }
 
+/** The has: kind a word stands for, in any language. */
 function findHas(word: string): HasKind | null {
   const w = word.toLowerCase();
   return HAS_KINDS.find((k) => HAS[k].includes(w)) ?? null;
@@ -54,6 +59,10 @@ function findHas(word: string): HasKind | null {
 
 const TOKEN = /(?<![^\s])([\p{L}]+):("[^"]*"|[^\s"]*)/gu;
 
+/**
+ * The filter being typed at the end of the query, for suggestions.
+ * Returns its key, the value so far and where it starts, or null.
+ */
 export function editing(query: string): { key: FilterKey; value: string; start: number } | null {
   const m = query.match(/(?:^|\s)([\p{L}]+):("[^"]*|[^\s"]*)$/u);
   if (!m) return null;
@@ -61,6 +70,7 @@ export function editing(query: string): { key: FilterKey; value: string; start: 
   return key ? { key, value: m[2].replace(/^"/, ''), start: query.length - m[0].trimStart().length } : null;
 }
 
+/** Reads a date as YYYY-MM-DD in local time, or null. */
 function day(value: string) {
   const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return null;
@@ -72,6 +82,10 @@ function nextDay(d: Date) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
 }
 
+/**
+ * Turns a search query with filters like `from:name` or `has:image` into the API's parameters.
+ * Keywords work in all languages. Filters that can't be resolved stay in the search text.
+ */
 export function toParams(query: string, g: Guild | null, people: User[]) {
   const params = new URLSearchParams();
   const has = new Set<HasKind>();

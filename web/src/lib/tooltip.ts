@@ -10,6 +10,10 @@ function hide() {
   owner = null;
 }
 
+/**
+ * Positions the tooltip above the element, or below if there's no room.
+ * In the dock it goes to the right.
+ */
 function place(el: HTMLElement) {
   if (!tip) return;
   const r = el.getBoundingClientRect();
@@ -26,6 +30,7 @@ function place(el: HTMLElement) {
   tip.style.left = `${left}px`;
 }
 
+/** Shows the tooltip with the element's `data-tip` text. */
 function show(el: HTMLElement) {
   const text = el.dataset.tip;
   if (!text || !el.isConnected) return;

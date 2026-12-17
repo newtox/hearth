@@ -5,6 +5,7 @@ let ringTimer: ReturnType<typeof setInterval> | undefined;
 
 let quiet = false;
 
+/** Mutes message and ring sounds, e.g. while do not disturb is on. */
 export function setQuiet(on: boolean) {
   quiet = on;
 }
@@ -14,6 +15,7 @@ export const sounds = {
   set: (on: boolean) => localStorage.setItem('hearth_sounds', on ? 'on' : 'off'),
 };
 
+/** Creates or resumes the audio context. Browsers only allow that after a user interaction. */
 function unlock() {
   try {
     ctx ??= new AudioContext();
@@ -26,6 +28,7 @@ function unlock() {
 addEventListener('pointerdown', unlock);
 addEventListener('keydown', unlock);
 
+/** Plays a short tone with a quick fade in and out. `at` and `length` are in seconds. */
 function tone(freq: number, at: number, length: number, volume = 0.07, type: OscillatorType = 'sine') {
   if (!ctx) return;
   const osc = ctx.createOscillator();
@@ -54,12 +57,14 @@ const NOTES: Record<Sound, [number, number, number][]> = {
   viewerLeave: [[932, 0, 0.08], [698, 0.07, 0.12]],
 };
 
+/** Plays one of the UI sounds, if sounds are on. */
 export function play(name: Sound) {
   if (!sounds.enabled() || !ctx || ctx.state !== 'running') return;
   if (quiet && (name === 'message' || name === 'ring')) return;
   for (const [freq, at, length] of NOTES[name]) tone(freq, at, length);
 }
 
+/** Starts the ringtone for an incoming call, repeated every 2.2 seconds. */
 export function startRing() {
   stopRing();
   play('ring');

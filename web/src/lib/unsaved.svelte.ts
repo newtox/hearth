@@ -8,6 +8,7 @@ export interface Guard {
 
 const guards = new Set<Guard>();
 
+/** Registers a form with unsaved changes. Returns a function that unregisters it. */
 export function guard(g: Guard) {
   guards.add(g);
   return () => {
@@ -15,6 +16,7 @@ export function guard(g: Guard) {
   };
 }
 
+/** Asks before discarding unsaved changes. Resolves with whether it's fine to leave. */
 export async function leave() {
   const open = [...guards].filter((g) => g.dirty());
   if (!open.length) return true;

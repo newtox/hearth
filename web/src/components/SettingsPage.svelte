@@ -32,6 +32,7 @@
   const active = $derived(sections.find((s) => s.id === current));
   let main = $state<HTMLElement>();
 
+  /** Opens the section, after asking about unsaved changes. Sections with an action, like signing out, run it instead. */
   async function pick(s: Section) {
     if (s.id === current && !s.action) {
       listing = false;
@@ -48,12 +49,14 @@
     if (await leave()) onclose();
   }
 
+  /** On narrow screens, goes from a section back to the list. Otherwise closes the settings. */
   async function back() {
     if (narrow() && !listing) {
       if (await leave()) listing = true;
     } else close();
   }
 
+  /** Escape closes the settings, unless it's typed in a field or another dialog is open. */
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape' && !(e.target as HTMLElement).closest('input, textarea, select') && !document.querySelector('[aria-modal="true"][role="dialog"]:not(.settings)')) close();
   }
