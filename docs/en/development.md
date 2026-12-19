@@ -11,7 +11,7 @@ cd web && npm install && npm run build
 cd ../server && cargo run --release
 ```
 
-The app runs at http://localhost:8080 and creates its tables on start. For hot reload, keep the server running and start `npm run dev` in `web`.
+The app runs at http://localhost:8080 and creates its tables on start. For hot reload, keep the server running and start `npm run dev` in `web`. The dev server forwards the API, uploads and the WebSocket to `http://127.0.0.1:8080`. Set `HEARTH_SERVER` to use another server, e.g. `HEARTH_SERVER=https://chat.example.com npm run dev`.
 
 ## Layout
 
