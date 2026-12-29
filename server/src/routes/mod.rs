@@ -148,7 +148,7 @@ pub async fn save_image(st: &AppState, multipart: Multipart) -> Result<String> {
         if data.len() > 8 * 1024 * 1024 {
             return Err(AppError::Bad("The image is too large (max. 8 MB)".into()));
         }
-        let cut = tokio::task::spawn_blocking(move || thumbs::crop_gif(&data, &crop)).await.map_err(|e| AppError::Internal(e.to_string()))?;
+        let cut = thumbs::decode(move || thumbs::crop_gif(&data, &crop)).await?;
         let Some(cut) = cut else {
             return bad("The image could not be read");
         };

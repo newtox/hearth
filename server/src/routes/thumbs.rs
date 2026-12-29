@@ -8,12 +8,23 @@ use axum::{
 use image::{
     codecs::{gif::{GifDecoder, GifEncoder, Repeat}, webp::WebPDecoder},
     imageops::FilterType,
-    AnimationDecoder, DynamicImage, Frame, ImageFormat, RgbaImage,
+    AnimationDecoder, DynamicImage, Frame, Frames, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage,
 };
 use std::io::Cursor;
+use tokio::sync::Semaphore;
 
 const SIZES: [u32; 4] = [32, 64, 128, 256];
 const MAX_FRAMES: usize = 400;
+// 64 megapixels are 256 MB in memory, enough for photos from current phones.
+const MAX_PIXELS: u64 = 64_000_000;
+/// How many images are decoded at the same time, so many requests at once can't fill the memory.
+static DECODING: Semaphore = Semaphore::const_new(2);
+
+/// Runs work that decodes images on a blocking thread, at most two at a time.
+pub async fn decode<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, AppError> {
+    let _permit = DECODING.acquire().await.map_err(|e| AppError::Internal(e.to_string()))?;
+    tokio::task::spawn_blocking(work).await.map_err(|e| AppError::Internal(e.to_string()))
+}
 
 /// The size the image gets when its shorter side is scaled down to `size`. Never scales up.
 fn scaled(w: u32, h: u32, size: u32) -> (u32, u32) {
@@ -33,36 +44,48 @@ fn resize(img: &RgbaImage, size: u32) -> RgbaImage {
     image::imageops::resize(img, w, h, FilterType::Lanczos3)
 }
 
-/// Builds a scaled animated GIF from the frames. `None` for a single frame or more than 400 frames.
-fn animate(frames: Vec<Frame>, size: u32) -> Option<Vec<u8>> {
-    if frames.len() < 2 || frames.len() > MAX_FRAMES {
-        return None;
-    }
+/// Reads the canvas size from the image's header. `None` if it can't be read or is too large to work with.
+fn canvas(decoder: &impl ImageDecoder) -> Option<()> {
+    let (w, h) = decoder.dimensions();
+    (w as u64 * h as u64 <= MAX_PIXELS).then_some(())
+}
+
+/// Builds an animated GIF from the changed frames. Works on one frame at a time, because a tiny file can
+/// contain hundreds of huge ones. `None` for fewer than `min` or more than 400 frames, or if one can't be read.
+fn animate(frames: Frames, min: usize, change: impl Fn(&RgbaImage) -> Option<RgbaImage>) -> Option<Vec<u8>> {
     let mut out = Vec::new();
+    let mut count = 0;
     {
         let mut enc = GifEncoder::new_with_speed(&mut out, 10);
         enc.set_repeat(Repeat::Infinite).ok()?;
-        let resized = frames.into_iter().map(|f| {
-            let delay = f.delay();
-            Frame::from_parts(resize(f.buffer(), size), 0, 0, delay)
-        });
-        enc.encode_frames(resized).ok()?;
+        for frame in frames {
+            let frame = frame.ok()?;
+            count += 1;
+            if count > MAX_FRAMES {
+                return None;
+            }
+            enc.encode_frame(Frame::from_parts(change(frame.buffer())?, 0, 0, frame.delay())).ok()?;
+        }
     }
-    Some(out)
+    (count >= min).then_some(out)
 }
 
 /// Renders a thumbnail: animated GIFs and WebPs as a scaled GIF, everything else as PNG.
 /// Returns the bytes and their MIME type, `None` if the image can't be read.
 fn render(data: &[u8], ext: &str, size: u32) -> Option<(Vec<u8>, &'static str)> {
-    let frames = match ext {
-        "gif" => GifDecoder::new(Cursor::new(data)).ok().and_then(|d| d.into_frames().take(MAX_FRAMES + 1).collect::<Result<Vec<_>, _>>().ok()),
-        "webp" => WebPDecoder::new(Cursor::new(data)).ok().filter(|d| d.has_animation()).and_then(|d| d.into_frames().take(MAX_FRAMES + 1).collect::<Result<Vec<_>, _>>().ok()),
+    let scale = |img: &RgbaImage| Some(resize(img, size));
+    let animated = match ext {
+        "gif" => GifDecoder::new(Cursor::new(data)).ok().and_then(|d| canvas(&d).and_then(|_| animate(d.into_frames(), 2, scale))),
+        "webp" => WebPDecoder::new(Cursor::new(data)).ok().filter(|d| d.has_animation()).and_then(|d| canvas(&d).and_then(|_| animate(d.into_frames(), 2, scale))),
         _ => None,
     };
-    if let Some(gif) = frames.and_then(|f| animate(f, size)) {
+    if let Some(gif) = animated {
         return Some((gif, "image/gif"));
     }
-    let img: DynamicImage = image::load_from_memory(data).ok()?;
+    let mut decoder = ImageReader::new(Cursor::new(data)).with_guessed_format().ok()?.into_decoder().ok()?;
+    canvas(&decoder)?;
+    decoder.set_limits(Limits::default()).ok()?;
+    let img = DynamicImage::from_decoder(decoder).ok()?;
     let small = resize(&img.to_rgba8(), size);
     let mut out = Vec::new();
     DynamicImage::ImageRgba8(small).write_to(&mut Cursor::new(&mut out), ImageFormat::Png).ok()?;
@@ -109,18 +132,9 @@ impl Crop {
 /// Crops every frame of an animated GIF, keeping the timing. `None` if it can't be read
 /// or has more than 400 frames.
 pub fn crop_gif(data: &[u8], crop: &Crop) -> Option<Vec<u8>> {
-    let frames = GifDecoder::new(Cursor::new(data)).ok()?.into_frames().take(MAX_FRAMES + 1).collect::<Result<Vec<_>, _>>().ok()?;
-    if frames.is_empty() || frames.len() > MAX_FRAMES {
-        return None;
-    }
-    let cut = frames.into_iter().map(|f| Some(Frame::from_parts(crop.apply(f.buffer())?, 0, 0, f.delay()))).collect::<Option<Vec<_>>>()?;
-    let mut out = Vec::new();
-    {
-        let mut enc = GifEncoder::new_with_speed(&mut out, 10);
-        enc.set_repeat(Repeat::Infinite).ok()?;
-        enc.encode_frames(cut).ok()?;
-    }
-    Some(out)
+    let decoder = GifDecoder::new(Cursor::new(data)).ok()?;
+    canvas(&decoder)?;
+    animate(decoder.into_frames(), 1, |img| crop.apply(img))
 }
 
 /// A response with the image, cached forever, because thumbnails never change.
@@ -148,10 +162,7 @@ pub async fn thumb(State(st): State<AppState>, Path((size, name)): Path<(u32, St
         }
     }
     let data = tokio::fs::read(st.upload_dir.join(&name)).await.map_err(|_| AppError::NotFound)?;
-    let (bytes, mime) = tokio::task::spawn_blocking(move || render(&data, &ext, size))
-        .await
-        .map_err(|e| AppError::Internal(e.to_string()))?
-        .ok_or(AppError::NotFound)?;
+    let (bytes, mime) = decode(move || render(&data, &ext, size)).await?.ok_or(AppError::NotFound)?;
     let suffix = if mime == "image/gif" { "gif" } else { "png" };
     if tokio::fs::create_dir_all(&dir).await.is_ok() {
         let tmp = dir.join(format!("{name}.{suffix}.tmp"));
@@ -160,4 +171,45 @@ pub async fn thumb(State(st): State<AppState>, Path((size, name)): Path<(u32, St
         }
     }
     Ok(reply(bytes, mime))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gif(size: u32, frames: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut enc = GifEncoder::new_with_speed(&mut out, 30);
+        for i in 0..frames {
+            enc.encode_frame(Frame::new(RgbaImage::from_pixel(size, size, image::Rgba([i as u8 * 40, 0, 0, 255])))).unwrap();
+        }
+        drop(enc);
+        out
+    }
+
+    fn frames(data: &[u8]) -> Vec<Frame> {
+        GifDecoder::new(Cursor::new(data)).unwrap().into_frames().collect::<Result<_, _>>().unwrap()
+    }
+
+    #[test]
+    fn animated_gifs_stay_animated() {
+        let (thumb, mime) = render(&gif(100, 3), "gif", 32).unwrap();
+        assert_eq!((mime, frames(&thumb).len(), frames(&thumb)[0].buffer().dimensions()), ("image/gif", 3, (32, 32)));
+        assert_eq!(render(&gif(100, 1), "gif", 32).unwrap().1, "image/png");
+    }
+
+    #[test]
+    fn gifs_are_cropped() {
+        let cut = crop_gif(&gif(100, 2), &Crop::parse("10,10,40,20", "20x16").unwrap()).unwrap();
+        assert_eq!((frames(&cut).len(), frames(&cut)[0].buffer().dimensions()), (2, (20, 10)));
+    }
+
+    #[test]
+    fn huge_canvases_are_refused() {
+        let mut data = gif(16, 2);
+        // Width and height in the GIF header.
+        data[6..10].copy_from_slice(&[0xFF; 4]);
+        assert!(render(&data, "gif", 32).is_none());
+        assert!(crop_gif(&data, &Crop::parse("0,0,16,16", "16x16").unwrap()).is_none());
+    }
 }
