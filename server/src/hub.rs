@@ -33,16 +33,19 @@ impl Hub {
         (id, rx, first)
     }
 
-    /// Tells the user's connections that their session ended, so the client signs out.
+    /// Tells the user's connections that their session ended, so the client signs out, and closes them.
     /// `keep` spares one session, e.g. the current one. `only` limits it to one session.
     pub fn end_sessions(&self, user: Uuid, keep: Option<Uuid>, only: Option<Uuid>) {
         let text = json!({ "t": "INVALID_SESSION" }).to_string();
-        if let Some(entry) = self.conns.get(&user) {
-            for (_, session, tx) in entry.iter() {
-                if Some(*session) != keep && only.is_none_or(|o| o == *session) {
+        if let Some(mut entry) = self.conns.get_mut(&user) {
+            // Dropping the sender ends the connection once the message is out, even if the client ignores it.
+            entry.retain(|(_, session, tx)| {
+                let ended = Some(*session) != keep && only.is_none_or(|o| o == *session);
+                if ended {
                     let _ = tx.send(text.clone());
                 }
-            }
+                !ended
+            });
         }
     }
 
@@ -96,5 +99,24 @@ impl Hub {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ended_sessions_get_no_more_events() {
+        let hub = Hub::default();
+        let (user, kept, ended) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let (_, mut kept_rx, _) = hub.add(user, kept);
+        let (id, mut ended_rx, _) = hub.add(user, ended);
+        hub.end_sessions(user, Some(kept), None);
+        hub.send(&[user], "MESSAGE_CREATE", json!({}));
+        assert!(ended_rx.try_recv().unwrap().contains("INVALID_SESSION"));
+        assert!(matches!(ended_rx.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
+        assert!(kept_rx.try_recv().unwrap().contains("MESSAGE_CREATE"));
+        assert!(!hub.remove(user, id));
     }
 }

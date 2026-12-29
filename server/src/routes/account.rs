@@ -50,6 +50,8 @@ pub async fn update(State(st): State<AppState>, auth: AuthSession, Json(b): Json
         let changed: bool = sqlx::query_scalar("SELECT email <> $1 FROM users WHERE id = $2").bind(&email).bind(uid).fetch_one(&st.db).await?;
         if changed {
             sqlx::query("UPDATE users SET email = $1, email_verified = $2 WHERE id = $3").bind(&email).bind(st.mailer.is_none()).bind(uid).execute(&st.db).await?;
+            // A reset link mailed to the old address must not work any more.
+            sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(uid).execute(&st.db).await?;
             send_verification(&st, uid, b.lang.as_deref().unwrap_or("en")).await?;
         }
     }
@@ -59,6 +61,7 @@ pub async fn update(State(st): State<AppState>, auth: AuthSession, Json(b): Json
         }
         let hash = hash_password(new).await?;
         sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2").bind(hash).bind(uid).execute(&st.db).await?;
+        sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(uid).execute(&st.db).await?;
         sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2").bind(uid).bind(auth.session).execute(&st.db).await?;
         st.hub.end_sessions(uid, Some(auth.session), None);
     }
