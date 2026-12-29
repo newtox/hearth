@@ -109,6 +109,14 @@ pub async fn leave_all(st: &AppState, user: Uuid) {
     }
 }
 
+/// Takes everyone out of the rooms, before their channels are deleted.
+pub async fn empty_rooms(st: &AppState, rooms: &[Uuid]) {
+    let users: Vec<Uuid> = st.hub.voice.iter().filter(|e| rooms.contains(e.value())).map(|e| *e.key()).collect();
+    for user in users {
+        leave_all(st, user).await;
+    }
+}
+
 /// Joins a voice channel, DM or group call and returns the LiveKit URL and token.
 /// Leaves any other room first. The first one to join a DM call rings the others, unless they blocked the caller.
 pub async fn join(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>) -> Result<Json<Value>> {

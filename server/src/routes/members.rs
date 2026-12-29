@@ -99,7 +99,7 @@ pub async fn update(State(st): State<AppState>, AuthUser(uid): AuthUser, Path((g
     Ok(Json(json!({})))
 }
 
-/// Removes the member from the guild with their channel overwrites and takes them out of voice.
+/// Removes the member from the guild with their channel overwrites and takes them out of its voice channels.
 async fn remove(st: &AppState, gid: Uuid, target: Uuid) -> Result<()> {
     let users = guild_audience(st, gid).await?;
     let mut tx = st.db.begin().await?;
@@ -110,7 +110,12 @@ async fn remove(st: &AppState, gid: Uuid, target: Uuid) -> Result<()> {
         .await?;
     sqlx::query("DELETE FROM members WHERE guild_id = $1 AND user_id = $2").bind(gid).bind(target).execute(&mut *tx).await?;
     tx.commit().await?;
-    crate::routes::voice::leave_all(st, target).await;
+    if let Some(room) = st.hub.voice.get(&target).map(|c| *c) {
+        let here: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels WHERE id = $1 AND guild_id = $2)").bind(room).bind(gid).fetch_one(&st.db).await?;
+        if here {
+            crate::routes::voice::leave_all(st, target).await;
+        }
+    }
     st.hub.send(&[target], "GUILD_DELETE", json!({ "guild_id": gid }));
     let rest: Vec<Uuid> = users.into_iter().filter(|u| *u != target).collect();
     st.hub.send(&rest, "GUILD_REFRESH", json!({ "guild_id": gid, "parts": ["members"] }));

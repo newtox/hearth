@@ -104,6 +104,10 @@ pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gi
         return bad("Unknown channel type");
     }
     let name = clean_name(b.name.as_deref().unwrap_or(""), 60, "Name")?;
+    let topic = b.topic.unwrap_or_default().trim().to_string();
+    if topic.chars().count() > 300 {
+        return bad("Topic: at most 300 characters");
+    }
     let parent = b.parent_id.flatten();
     check_parent(&st, gid, parent, kind).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM channels WHERE guild_id = $1").bind(gid).fetch_one(&st.db).await?;
@@ -118,7 +122,7 @@ pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gi
     .bind(gid)
     .bind(kind)
     .bind(name)
-    .bind(b.topic.unwrap_or_default().trim())
+    .bind(topic)
     .bind(parent)
     .fetch_one(&st.db)
     .await?;
@@ -208,11 +212,11 @@ pub async fn reorder(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(g
 pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>) -> Result<Json<Value>> {
     let (ch, gid, _) = guild_channel(&st, uid, cid).await?;
     let files: Vec<String> = sqlx::query_scalar("SELECT file FROM attachments WHERE channel_id = $1").bind(cid).fetch_all(&st.db).await?;
+    super::voice::empty_rooms(&st, &[cid]).await;
     sqlx::query("DELETE FROM channels WHERE id = $1").bind(cid).execute(&st.db).await?;
     for f in files {
         super::remove_upload(&st, Some(f)).await;
     }
-    st.hub.voice.retain(|_, c| *c != cid);
     audit(&st, gid, uid, "channel_delete", &ch.name, "").await;
     refresh_parts(&st, gid, &["channels"]).await?;
     Ok(Json(json!({})))

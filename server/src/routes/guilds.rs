@@ -222,15 +222,24 @@ pub async fn clear_icon(State(st): State<AppState>, AuthUser(uid): AuthUser, Pat
     Ok(Json(json!({ "icon": null })))
 }
 
-/// Deletes the guild with everything in it. Only the owner can do this.
+/// Deletes the guild with everything in it, including uploaded files. Only the owner can do this.
 pub async fn delete(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(gid): Path<Uuid>) -> Result<Json<Value>> {
     if !perms::ctx(&st.db, gid, uid).await?.owner {
         return Err(AppError::Forbidden);
     }
     let users = guild_audience(&st, gid).await?;
     let icon: Option<String> = sqlx::query_scalar("SELECT icon FROM guilds WHERE id = $1").bind(gid).fetch_one(&st.db).await?;
+    let channels: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM channels WHERE guild_id = $1").bind(gid).fetch_all(&st.db).await?;
+    let files: Vec<String> = sqlx::query_scalar("SELECT file FROM attachments WHERE channel_id = ANY($1) UNION ALL SELECT file FROM emojis WHERE guild_id = $2")
+        .bind(&channels)
+        .bind(gid)
+        .fetch_all(&st.db)
+        .await?;
+    super::voice::empty_rooms(&st, &channels).await;
     sqlx::query("DELETE FROM guilds WHERE id = $1").bind(gid).execute(&st.db).await?;
-    remove_upload(&st, icon).await;
+    for file in files.into_iter().map(Some).chain([icon]) {
+        remove_upload(&st, file).await;
+    }
     st.hub.send(&users, "GUILD_DELETE", json!({ "guild_id": gid }));
     Ok(Json(json!({})))
 }

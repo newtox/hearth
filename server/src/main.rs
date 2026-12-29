@@ -104,6 +104,7 @@ async fn main() {
             tokio::time::sleep(Duration::from_secs(60)).await;
             ticker.limits.sweep();
             stats::flush_all(&ticker).await;
+            messages::remove_unsent(&ticker).await;
         }
     });
 

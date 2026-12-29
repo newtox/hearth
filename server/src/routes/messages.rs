@@ -250,6 +250,20 @@ pub async fn upload(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(ci
     Ok(Json(json!({ "id": id, "filename": filename, "file": file, "size": data.len(), "is_image": is_image })))
 }
 
+/// Deletes files that were uploaded more than a day ago but never sent with a message.
+pub async fn remove_unsent(st: &AppState) {
+    // The IDs are UUIDv7, so they contain the upload time.
+    let day_ago = (chrono::Utc::now() - chrono::Duration::days(1)).timestamp_millis() as u128;
+    let files: Vec<String> = sqlx::query_scalar("DELETE FROM attachments WHERE message_id IS NULL AND id < $1 RETURNING file")
+        .bind(Uuid::from_u128(day_ago << 80))
+        .fetch_all(&st.db)
+        .await
+        .unwrap_or_default();
+    for f in files {
+        remove_upload(st, Some(f)).await;
+    }
+}
+
 /// Sends a message with text, attachments, a poll or a reply. At most 10 messages in 10 seconds.
 /// Blocked users can't message each other, and sending reopens a closed DM.
 pub async fn create(State(st): State<AppState>, AuthUser(uid): AuthUser, Path(cid): Path<Uuid>, Json(b): Json<MessageBody>) -> Result<Json<Value>> {
